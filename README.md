@@ -55,15 +55,24 @@ python install.py --uninstall
 | **Gemini (Antigravity)** | `~/.gemini/config/hooks.json` | Matches and focuses the corresponding project window |
 | **DeepSeek (DSH)** | `~/.dsh/profiles/desktop/cordis.patch.yml` | Focuses the DSH desktop window (restart DSH after install) |
 
-### Config, Icons & Notes
+### Install Options
 
-- **Options** (`config.default.json` -> `config.json`, or pass flags to `install.py`):
-  - `layout`: `"single"` (default: top-right `×` + full-width Focus button) or `"dual"` (right-aligned status pill + 62/38 Focus & Dismiss bar) (`--layout dual`)
-  - `auto_dismiss_seconds`: `0` (default, stays on screen) or `N` seconds with hover-pause (`--timeout 15`)
-  - `notify_subagents`: `false` (default, main agent only) or `true` (`--subagents`)
-  - `defer_when_fullscreen`: `false` (default, shows without stealing focus) or `true` to hold popups during fullscreen apps/games (`--defer-fullscreen`)
-  - `sound`: `false` (default, avoids doubling client chimes) or `true` globally; override per client via `clients.<name>.sound` or `--sound-clients workbuddy` (uses Windows 11 native notification chimes for done / error, or any custom `.wav`)
-  - `language`: `"auto"` / `"en"` / `"zh"`
+Pass flags to `python install.py` (all preferences are saved to `config.json`, which you can also edit directly from `config.default.json`):
+
+| Flag | Default | Description |
+|---|---|---|
+| `--clients <list>` | Auto-detect | Only configure specific clients, e.g. `--clients codex,claude,antigravity` |
+| `--layout single\|dual` | `single` | `single`: top-right `×` + full-width Focus button; `dual`: right-aligned status pill + 62/38 Focus & Dismiss bar |
+| `--timeout <seconds>` | `0` | Auto-dismiss cards after `N` seconds (pauses while hovering); `0` keeps cards on screen until closed |
+| `--subagents` | Off | Also notify when delegated subagents finish (default notifies main agent turns only) |
+| `--defer-fullscreen` | Off | Hold popups silently during fullscreen games/presentations and show them once you exit |
+| `--sound` | Off | Play Windows 11 native chimes globally (`Windows Notify System Generic.wav` for done, `Windows Notify Messaging.wav` for errors; custom `.wav` supported in `config.json`) |
+| `--sound-clients <list>` | Off | Enable chimes only for selected clients, e.g. `--sound-clients workbuddy` (avoids doubling other clients' built-in sounds) |
+| `--lang auto\|en\|zh` | `auto` | UI language (`auto` follows Windows display language) |
+| `--no-icons` | Off | Skip extracting icons from locally installed clients |
+| `--dry-run` | Off | Preview planned hook changes without modifying any files |
+| `--uninstall` | — | Remove Agent Notifier hooks while preserving unrelated hooks |
+
 - **Icons**: No third-party logos are bundled in this repo. `install.py` extracts icons from apps already installed on your PC into `icons_cache/` (git-ignored). Drop any PNG into `icons/<client>.png` to override.
 - **Scope**: Windows 10/11 desktop clients only (not terminal/CLI sessions).
 
@@ -110,15 +119,24 @@ python install.py --uninstall
 | **Gemini (Antigravity)** | `~/.gemini/config/hooks.json` | 按项目名匹配并切回对应项目窗口 |
 | **DeepSeek (DSH)** | `~/.dsh/profiles/desktop/cordis.patch.yml` | 切回 DSH 客户端窗口（安装后重启 DSH 生效） |
 
-### 配置、图标与说明
+### 安装选项说明
 
-- **常用选项**（复制 `config.default.json` 为 `config.json`，或在 `install.py` 传参）：
-  - `layout`：`"single"`（默认：右上角 `×` 关闭 + 底部满宽「切回窗口」）或 `"dual"`（状态胶囊右移 + 底部 62/38 满宽「切回窗口 / 知道了」，`--layout dual`）
-  - `auto_dismiss_seconds`：`0`（默认一直常驻）或填正整数秒数自动关闭，悬停暂停倒计时（`--timeout 15`）
-  - `notify_subagents`：`false`（默认仅主 Agent 弹窗）或 `true`（`--subagents`）
-  - `defer_when_fullscreen`：`false`（默认弹出但不抢焦点）或 `true`（全屏游戏/演示期间暂缓弹出，`--defer-fullscreen`）
-  - `sound`：`false`（默认关闭，不与各客户端自带提示音叠音），可全局开启或按端单独开启（`clients.<客户端>.sound` 或 `--sound-clients workbuddy`，默认使用 Windows 11 原生完成/异常音，也可填自定义 `.wav`）
-  - `language`：`"auto"` / `"zh"` / `"en"`
+执行 `python install.py` 时可按需附带以下参数（会自动写入 `config.json`，之后也可复制 `config.default.json` 手动微调）：
+
+| 安装参数 | 默认值 | 含义说明 |
+|---|---|---|
+| `--clients <列表>` | 自动检测 | 只接入指定客户端，例如 `--clients codex,claude,antigravity` |
+| `--layout single\|dual` | `single` | 卡片排版：`single` 为右上角 `×` + 底部满宽「切回窗口」；`dual` 为状态胶囊右移 + 底部 62/38「切回窗口 / 知道了」 |
+| `--timeout <秒数>` | `0` | 弹窗保留时间：`0` 表示一直常驻直到手动关闭；填正整数表示 N 秒后自动消失（鼠标悬停时暂停倒计时） |
+| `--subagents` | 关闭 | 开启后子 Agent 完成任务也会弹窗；默认仅主 Agent 完成时提醒 |
+| `--defer-fullscreen` | 关闭 | 开启后在全屏游戏或演示期间暂缓弹出，切回桌面后补弹；默认直接弹出但不抢焦点 |
+| `--sound` | 关闭 | 全局开启 Windows 11 原生提示音（完成音 `Windows Notify System Generic.wav` / 异常音 `Windows Notify Messaging.wav`，也可在 `config.json` 指定自定义 `.wav`） |
+| `--sound-clients <列表>` | 关闭 | 仅给指定客户端开启内置提示音，例如 `--sound-clients workbuddy`（避免与其他客户端自带提示音叠音） |
+| `--lang auto\|zh\|en` | `auto` | 界面语言：`auto` 随 Windows 系统显示语言自动切换中/英文 |
+| `--no-icons` | 关闭 | 跳过自动从本机已装客户端提取图标 |
+| `--dry-run` | 关闭 | 仅预览会修改哪些配置文件，不实际写入 |
+| `--uninstall` | — | 一键卸载本插件 Hook，保留其他已有 Hook |
+
 - **图标说明**：仓库不含任何第三方官方图标；安装时自动从本机已装客户端提取图标缓存到 `icons_cache/`（不入库），也可把自定义 PNG 放进 `icons/<客户端名>.png` 替换。
 - **适用范围**：仅面向 Windows 10/11 桌面客户端，不适配纯命令行 / CLI 工具。
 
