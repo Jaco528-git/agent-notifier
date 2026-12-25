@@ -181,12 +181,31 @@ class TestPayloadParsing(unittest.TestCase):
             )
             r3 = an.parse_hook_payload(
                 "antigravity",
-                {"terminationReason": "NO_TOOL_CALL", "transcriptPath": str(tr_ok), "lastUserInput": "Run checks", "cwd": r"C:\dev\demo"},
+                {"terminationReason": "NO_TOOL_CALL", "transcriptPath": str(tr_ok), "lastUserInput": "Run checks", "cwd": r"C:\dev\demo", "fullyIdle": True},
                 self.cfg,
                 "en",
             )
             self.assertFalse(r3["is_error"])
             self.assertEqual(r3["status"], "Done")
+
+            # Main agent yielding an interim update while background subagents are still running (fullyIdle=False)
+            self.assertIsNone(
+                an.parse_hook_payload(
+                    "antigravity",
+                    {"terminationReason": "NO_TOOL_CALL", "transcriptPath": str(tr_ok), "fullyIdle": False, "cwd": r"C:\dev\demo"},
+                    self.cfg,
+                    "zh",
+                )
+            )
+            # Still show red error card even if fullyIdle=False when the main turn itself errored
+            r_err_busy = an.parse_hook_payload(
+                "antigravity",
+                {"terminationReason": "ERROR", "error": "Main failed", "fullyIdle": False, "cwd": r"C:\dev\demo"},
+                self.cfg,
+                "zh",
+            )
+            self.assertIsNotNone(r_err_busy)
+            self.assertTrue(r_err_busy["is_error"])
 
         # Global sound default off, per-client override supported
         self.assertEqual(an.resolve_sound_setting("workbuddy", False, self.cfg), (False, ""))

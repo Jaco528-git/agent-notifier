@@ -714,6 +714,11 @@ def parse_hook_payload(
             summary = tr["err_no_reply"]
         else:
             summary = clean_preview(err) or _error_reason_summary(reason, tr)
+    elif source == "antigravity" and not bool(cfg.get("notify_subagents", False)) and (
+        payload.get("fullyIdle") is False or payload.get("fully_idle") is False
+    ):
+        # Main agent yielded an interim status while background subagents/tasks are still running.
+        return None
     elif source == "antigravity":
         prompt = str(payload.get("lastUserInput") or "").strip()
         summary = f"{tr['task_prefix']}{clean_preview(prompt, 84)}" if prompt else tr["default_done"]
