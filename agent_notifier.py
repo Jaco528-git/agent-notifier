@@ -60,6 +60,7 @@ I18N = {
         "err_max_invocations": "已达到最大调用次数限制，任务中断",
         "err_max_tokens": "已达到上下文 / Token 上限，任务中断",
         "err_blocked": "任务受阻中断，等待处理",
+        "err_no_reply": "模型不可用或未返回回复，任务中断",
         "focus": "切回窗口",
         "dismiss": "知道了",
     },
@@ -76,6 +77,7 @@ I18N = {
         "err_max_invocations": "Stopped: reached maximum invocation limit.",
         "err_max_tokens": "Stopped: reached token budget limit.",
         "err_blocked": "Stopped: task blocked and needs attention.",
+        "err_no_reply": "Model unavailable or returned no reply.",
         "focus": "Focus",
         "dismiss": "Dismiss",
     },
@@ -270,6 +272,40 @@ def play_notification_sound(items: list[dict], cfg: dict) -> bool:
         return True
     except Exception:
         return False
+
+
+def _inspect_antigravity_transcript_tail(transcript_path: str) -> tuple[bool, str]:
+    """Detect model-unavailable or API-error endings in Antigravity's transcript
+    even when the Stop hook omits the error field."""
+    if not transcript_path:
+        return False, ""
+    p = Path(transcript_path)
+    if not p.exists():
+        return False, ""
+    try:
+        size = p.stat().st_size
+        if size <= 0:
+            return False, ""
+        with p.open("rb") as fh:
+            if size > 65536:
+                fh.seek(size - 65536)
+            tail = fh.read().decode("utf-8", errors="ignore")
+        lines = [ln.strip() for ln in tail.splitlines() if ln.strip()]
+        if not lines:
+            return False, ""
+        rec = json.loads(lines[-1])
+        if not isinstance(rec, dict):
+            return False, ""
+        rec_type = str(rec.get("type") or "").strip().upper()
+        rec_status = str(rec.get("status") or "").strip().upper()
+        rec_err = str(rec.get("error") or "").strip()
+        if rec_type == "ERROR_MESSAGE" or rec_status == "ERROR" or rec_err:
+            return True, rec_err
+        if rec_type == "USER_INPUT":
+            return True, "__NO_MODEL_REPLY__"
+    except Exception:
+        pass
+    return False, ""
 
 
 def _error_reason_summary(reason: str, tr: dict) -> str:
@@ -655,6 +691,16 @@ def parse_hook_payload(
 
     err = str(payload.get("error") or "").strip()
     is_error = bool(err) or reason.lower() in ERROR_REASONS
+    no_model_reply = False
+    if source == "antigravity" and not is_error:
+        tp = str(payload.get("transcriptPath") or payload.get("transcript_path") or "").strip()
+        tail_err, tail_msg = _inspect_antigravity_transcript_tail(tp)
+        if tail_err:
+            is_error = True
+            if tail_msg == "__NO_MODEL_REPLY__":
+                no_model_reply = True
+            elif tail_msg:
+                err = tail_msg
 
     cwd = str(payload.get("cwd") or "").strip()
     if not cwd:
@@ -664,7 +710,10 @@ def parse_hook_payload(
     project = Path(cwd).name if cwd else ""
 
     if is_error:
-        summary = clean_preview(err) or _error_reason_summary(reason, tr)
+        if no_model_reply:
+            summary = tr["err_no_reply"]
+        else:
+            summary = clean_preview(err) or _error_reason_summary(reason, tr)
     elif source == "antigravity":
         prompt = str(payload.get("lastUserInput") or "").strip()
         summary = f"{tr['task_prefix']}{clean_preview(prompt, 84)}" if prompt else tr["default_done"]

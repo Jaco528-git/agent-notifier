@@ -141,6 +141,53 @@ class TestPayloadParsing(unittest.TestCase):
         self.assertTrue(dsh_tok["is_error"])
         self.assertEqual(dsh_tok["status"], "Error")
 
+        # Antigravity transcript tail: model unavailable (ends on USER_INPUT) or ERROR_MESSAGE -> red error card
+        with tempfile.TemporaryDirectory() as td:
+            tr_no_reply = Path(td) / "no_reply.jsonl"
+            tr_no_reply.write_text(
+                json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "hi"}) + "\n",
+                encoding="utf-8",
+            )
+            r1 = an.parse_hook_payload(
+                "antigravity",
+                {"terminationReason": "NO_TOOL_CALL", "transcriptPath": str(tr_no_reply), "cwd": r"C:\dev\demo"},
+                self.cfg,
+                "zh",
+            )
+            self.assertTrue(r1["is_error"])
+            self.assertEqual(r1["status"], "异常中断")
+            self.assertIn("模型不可用", r1["summary"])
+
+            tr_api_err = Path(td) / "api_err.jsonl"
+            tr_api_err.write_text(
+                json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE"}) + "\n"
+                + json.dumps({"step_index": 1, "source": "SYSTEM", "type": "ERROR_MESSAGE", "status": "DONE", "error": "API error: unexpected EOF"}) + "\n",
+                encoding="utf-8",
+            )
+            r2 = an.parse_hook_payload(
+                "antigravity",
+                {"terminationReason": "TERMINAL_STEP_TYPE", "transcriptPath": str(tr_api_err), "cwd": r"C:\dev\demo"},
+                self.cfg,
+                "en",
+            )
+            self.assertTrue(r2["is_error"])
+            self.assertIn("unexpected EOF", r2["summary"])
+
+            tr_ok = Path(td) / "ok.jsonl"
+            tr_ok.write_text(
+                json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE"}) + "\n"
+                + json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Done."}) + "\n",
+                encoding="utf-8",
+            )
+            r3 = an.parse_hook_payload(
+                "antigravity",
+                {"terminationReason": "NO_TOOL_CALL", "transcriptPath": str(tr_ok), "lastUserInput": "Run checks", "cwd": r"C:\dev\demo"},
+                self.cfg,
+                "en",
+            )
+            self.assertFalse(r3["is_error"])
+            self.assertEqual(r3["status"], "Done")
+
         # Global sound default off, per-client override supported
         self.assertEqual(an.resolve_sound_setting("workbuddy", False, self.cfg), (False, ""))
         cfg_wb = json.loads(json.dumps(self.cfg))
