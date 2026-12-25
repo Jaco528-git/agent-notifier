@@ -1,0 +1,61 @@
+{
+  "language": "auto",
+  "layout": "single",
+  "max_cards": 6,
+  "auto_dismiss_seconds": 0,
+  "notify_subagents": false,
+  "defer_when_fullscreen": false,
+  "auto_extract_icons": true,
+  "ui": {
+    "card_width": 368,
+    "outer_bg": "#F3F5F8",
+    "card_bg": "#FFFFFF",
+    "card_border": "#DCE2EC",
+    "font_en_title": ["Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI"],
+    "font_en_text": ["Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI"],
+    "font_zh": ["Microsoft YaHei UI", "Segoe UI"]
+  },
+  "clients": {
+    "codex": {
+      "label": "Codex",
+      "accent": "#7C3AED",
+      "accent_gradient": ["#B37CFF", "#7C3AED"],
+      "pill_bg": "#F3EEFF",
+      "pill_fg": "#6D28D9",
+      "exe_names": ["codex.exe"]
+    },
+    "claude": {
+      "label": "Claude",
+      "accent": "#D97757",
+      "accent_gradient": ["#E89276", "#D97757"],
+      "pill_bg": "#FDF1EC",
+      "pill_fg": "#A44627",
+      "exe_names": ["claude.exe"]
+    },
+    "dsh": {
+      "label": "DeepSeek",
+      "accent": "#4D6BFE",
+      "accent_gradient": ["#4D6BFE", "#2563EB"],
+      "pill_bg": "#EDF1FF",
+      "pill_fg": "#2A45C7",
+      "exe_names": ["deepseek harness.exe"]
+    },
+    "antigravity": {
+      "label": "Gemini",
+      "accent": "#1A73E8",
+      "accent_gradient": ["#EA4335", "#FBBC05", "#34A853", "#4285F4"],
+      "pill_bg": "#EEF4FF",
+      "pill_gradient": ["#FDECEC", "#FEF6D8", "#E5F7EC", "#E8F0FE"],
+      "pill_fg": "#1E293B",
+      "exe_names": ["antigravity.exe"]
+    },
+    "workbuddy": {
+      "label": "WorkBuddy",
+      "accent": "#0AAF86",
+      "accent_gradient": ["#10D09E", "#069672"],
+      "pill_bg": "#E6F8F3",
+      "pill_fg": "#066E54",
+      "exe_names": ["workbuddy-app.exe", "workbuddy.exe"]
+    }
+  }
+}

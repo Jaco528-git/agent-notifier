@@ -1,0 +1,4 @@
+# Optional: enables Win11 rounded corners, smooth gradient-outline buttons,
+# and automatic local icon extraction. Without Pillow, Agent Notifier falls
+# back cleanly to pure-Tkinter rectangular cards.
+Pillow>=10.0.0

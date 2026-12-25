@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local user configuration & locally extracted icon cache (never commit third-party logos)
+config.json
+icons_cache/
+icons/*.png
+icons/*.ico
+icons/*.webp
+!icons/README.md
+
+# Local generated plugin instances & backups
+plugins/*.local.mjs
+*.bak*
