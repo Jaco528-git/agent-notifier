@@ -22,7 +22,7 @@
 
 ## English
 
-### Got distracted while your agent was running? Missed the chime on a quick break?
+### Tabbed away while your agent was running and forgot to check back? Missed the chime on a quick break?
 
 **Keep the reminder on screen until you're ready.** **Agent Notifier** stacks persistent, non-focus-stealing cards in the bottom-right corner across desktop AI clients — one click jumps straight back to the finished conversation or window.
 
@@ -57,7 +57,7 @@ python install.py --uninstall
 
 ### Configuration (`config.json`)
 
-`python install.py` automatically creates `config.json` from `config.default.json` (and registers both `Stop` and `SubagentStop` hooks). Edit `config.json` anytime — changes take effect on the next notification without re-running `install.py`:
+Edit `config.json` (created automatically on install) to customize any option:
 
 | Key | Default | Description |
 |---|---|---|
@@ -120,7 +120,7 @@ python install.py --uninstall
 
 ### 自定义配置（`config.json`）
 
-运行 `python install.py` 时会自动从 `config.default.json` 生成 `config.json`。安装无需填一堆参数，后续想调整行为直接改 `config.json` 即可（下次弹窗立即生效，不用重新安装）：
+安装时会自动生成 `config.json`，需要调整参数直接修改该文件即可：
 
 | 配置项 | 默认值 | 含义说明 |
 |---|---|---|
