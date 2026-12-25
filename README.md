@@ -61,7 +61,7 @@ python install.py --uninstall
 
 | Key | Default | Description |
 |---|---|---|
-| `layout` | `"single"` | Card layout: `"single"` (top-right `×` + full-width Focus) or `"dual"` (right-aligned pill + 62/38 Focus & Dismiss) |
+| `layout` | `"single"` | Card layout: `"single"` or `"dual"` (see comparison below) |
 | `auto_dismiss_seconds` | `0` | `0` keeps cards on screen until closed; set `N` seconds to auto-dismiss (pauses while hovering) |
 | `notify_subagents` | `false` | `false` notifies main agent turns only; `true` also notifies when delegated subagents finish |
 | `defer_when_fullscreen` | `false` | `true` holds popups silently during fullscreen games/presentations and shows them once you exit |
@@ -124,7 +124,7 @@ python install.py --uninstall
 
 | 配置项 | 默认值 | 含义说明 |
 |---|---|---|
-| `layout` | `"single"` | 卡片排版：`"single"`（右上角 `×` + 底部满宽「切回窗口」）或 `"dual"`（状态胶囊右移 + 底部 62/38「切回窗口 / 知道了」），效果见下图 |
+| `layout` | `"single"` | 卡片排版：`"single"` 或 `"dual"`，效果见下图 |
 | `auto_dismiss_seconds` | `0` | 弹窗保留时间：`0` 表示一直常驻直到手动关闭；填正整数表示 N 秒后自动消失（鼠标悬停时暂停倒计时） |
 | `notify_subagents` | `false` | `false` 仅主 Agent 完工时弹窗；改为 `true` 后子 Agent 完成任务也会提醒 |
 | `defer_when_fullscreen` | `false` | `false` 默认弹出但不抢焦点；改为 `true` 后全屏游戏/演示期间暂缓弹出，切回桌面再补弹 |
