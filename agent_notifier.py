@@ -27,6 +27,11 @@ from datetime import datetime
 from pathlib import Path
 
 try:
+    import winsound
+except Exception:
+    winsound = None
+
+try:
     from PIL import Image, ImageDraw, ImageTk
 
     HAS_PIL = True
@@ -52,6 +57,9 @@ I18N = {
         "task_prefix": "任务：",
         "default_done": "本轮任务已完成，等待查看结果",
         "default_error": "任务执行过程中出现错误",
+        "err_max_invocations": "已达到最大调用次数限制，任务中断",
+        "err_max_tokens": "已达到上下文 / Token 上限，任务中断",
+        "err_blocked": "任务受阻中断，等待处理",
         "focus": "切回窗口",
         "dismiss": "知道了",
     },
@@ -65,6 +73,9 @@ I18N = {
         "task_prefix": "Task: ",
         "default_done": "Turn completed and ready for review.",
         "default_error": "An error occurred during execution.",
+        "err_max_invocations": "Stopped: reached maximum invocation limit.",
+        "err_max_tokens": "Stopped: reached token budget limit.",
+        "err_blocked": "Stopped: task blocked and needs attention.",
         "focus": "Focus",
         "dismiss": "Dismiss",
     },
@@ -80,6 +91,16 @@ CANCEL_REASONS = {
     "forked",
 }
 
+ERROR_REASONS = {
+    "error",
+    "max_invocations",
+    "max_forced_invocations",
+    "max_token_budget_exceeded",
+    "max-tokens",
+    "max_tokens",
+    "blocked",
+}
+
 FALLBACK_CONFIG = {
     "language": "auto",
     "layout": "single",
@@ -87,6 +108,9 @@ FALLBACK_CONFIG = {
     "auto_dismiss_seconds": 0,
     "notify_subagents": False,
     "defer_when_fullscreen": False,
+    "sound": False,
+    "sound_done": "Windows Notify System Generic.wav",
+    "sound_error": "Windows Notify Messaging.wav",
     "auto_extract_icons": True,
     "ui": {
         "card_width": 368,
@@ -177,6 +201,86 @@ def detect_language(setting: str = "auto") -> str:
         return "zh" if (lang_id & 0x3FF) == 0x04 else "en"
     except Exception:
         return "en"
+
+
+def resolve_sound_setting(source: str, is_error: bool, cfg: dict) -> tuple[bool, str]:
+    """Return (enabled, wav_name_or_path) for a given client and status."""
+    meta = cfg.get("clients", {}).get(source, {})
+    client_sound = meta.get("sound", None)
+    if client_sound is False:
+        return False, ""
+    if client_sound is True:
+        enabled = True
+        custom_done = ""
+    elif isinstance(client_sound, str) and client_sound.strip():
+        enabled = True
+        custom_done = client_sound.strip()
+    else:
+        enabled = bool(cfg.get("sound", False))
+        custom_done = ""
+    if not enabled:
+        return False, ""
+    if is_error:
+        name = str(meta.get("sound_error") or cfg.get("sound_error") or "Windows Notify Messaging.wav").strip()
+    else:
+        name = custom_done or str(cfg.get("sound_done") or "Windows Notify System Generic.wav").strip()
+    return True, name
+
+
+def _locate_wav(name_or_path: str) -> Path | None:
+    if not name_or_path:
+        return None
+    p = Path(name_or_path)
+    if p.exists():
+        return p
+    win_media = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Media" / name_or_path
+    if win_media.exists():
+        return win_media
+    return None
+
+
+def play_notification_sound(items: list[dict], cfg: dict) -> bool:
+    """Play one non-blocking sound for the latest audible item in the batch."""
+    if not items or winsound is None:
+        return False
+    # Prefer an error item if any audible item is an error; otherwise use the newest audible item.
+    chosen: tuple[bool, str] | None = None
+    for it in reversed(items):
+        is_err = bool(it.get("is_error"))
+        enabled, name = resolve_sound_setting(it.get("source", "antigravity"), is_err, cfg)
+        if not enabled:
+            continue
+        if is_err:
+            chosen = (True, name)
+            break
+        if chosen is None:
+            chosen = (False, name)
+    if chosen is None:
+        return False
+    is_err, name = chosen
+    try:
+        wav_path = _locate_wav(name)
+        if wav_path is not None:
+            winsound.PlaySound(
+                str(wav_path),
+                winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+            )
+        else:
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION if is_err else winsound.MB_ICONASTERISK)
+        return True
+    except Exception:
+        return False
+
+
+def _error_reason_summary(reason: str, tr: dict) -> str:
+    r = reason.strip().lower()
+    if r in ("max_invocations", "max_forced_invocations"):
+        return tr["err_max_invocations"]
+    if r in ("max_token_budget_exceeded", "max-tokens", "max_tokens"):
+        return tr["err_max_tokens"]
+    if r == "blocked":
+        return tr["err_blocked"]
+    return tr["default_error"]
 
 
 def is_fullscreen_busy() -> bool:
@@ -550,7 +654,7 @@ def parse_hook_payload(
     tr = I18N[lang]
 
     err = str(payload.get("error") or "").strip()
-    is_error = bool(err) or reason.upper() == "ERROR"
+    is_error = bool(err) or reason.lower() in ERROR_REASONS
 
     cwd = str(payload.get("cwd") or "").strip()
     if not cwd:
@@ -560,7 +664,7 @@ def parse_hook_payload(
     project = Path(cwd).name if cwd else ""
 
     if is_error:
-        summary = clean_preview(err) or tr["default_error"]
+        summary = clean_preview(err) or _error_reason_summary(reason, tr)
     elif source == "antigravity":
         prompt = str(payload.get("lastUserInput") or "").strip()
         summary = f"{tr['task_prefix']}{clean_preview(prompt, 84)}" if prompt else tr["default_done"]
@@ -1321,9 +1425,10 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
         position_bottom_right()
 
     last_tick = time.monotonic()
+    pending_sound_items: list[dict] = []
 
     def poll_loop() -> None:
-        nonlocal cards, last_tick
+        nonlocal cards, last_tick, pending_sound_items
         now_t = time.monotonic()
         dt = max(0.0, now_t - last_tick)
         last_tick = now_t
@@ -1337,11 +1442,18 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
             if len(cards) > max_cards:
                 del cards[:-max_cards]
             changed = True
+            if defer_fullscreen and is_fullscreen_busy():
+                pending_sound_items.extend(new_items)
+            else:
+                play_notification_sound(new_items, cfg)
 
         if defer_fullscreen:
             fs_now = is_fullscreen_busy()
             if fs_now != currently_hidden:
                 position_bottom_right()
+                if not currently_hidden and pending_sound_items:
+                    play_notification_sound(pending_sound_items, cfg)
+                    pending_sound_items.clear()
 
         if auto_dismiss_sec > 0 and not currently_hidden and not is_pointer_over_window():
             kept = []
@@ -1361,6 +1473,10 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
         root.after(300, poll_loop)
 
     render_cards()
+    if currently_hidden:
+        pending_sound_items.extend(cards)
+    else:
+        play_notification_sound(cards, cfg)
     root.after(300, poll_loop)
     try:
         root.mainloop()

@@ -129,6 +129,32 @@ class TestPayloadParsing(unittest.TestCase):
         # Default card layout is single (Option 4), with dual (Option 1) optional
         self.assertEqual(self.cfg["layout"], "single")
 
+    def test_error_reasons_and_per_client_sound(self):
+        # Limit/blocked termination reasons trigger red error cards
+        ag_lim = an.parse_hook_payload("antigravity", {"terminationReason": "MAX_INVOCATIONS", "cwd": r"C:\dev\demo"}, self.cfg, "zh")
+        self.assertIsNotNone(ag_lim)
+        self.assertTrue(ag_lim["is_error"])
+        self.assertEqual(ag_lim["status"], "异常中断")
+        self.assertIn("调用次数", ag_lim["summary"])
+
+        dsh_tok = an.parse_hook_payload("dsh", {"reason": "max-tokens", "cwd": r"C:\dev\demo"}, self.cfg, "en")
+        self.assertTrue(dsh_tok["is_error"])
+        self.assertEqual(dsh_tok["status"], "Error")
+
+        # Global sound default off, per-client override supported
+        self.assertEqual(an.resolve_sound_setting("workbuddy", False, self.cfg), (False, ""))
+        cfg_wb = json.loads(json.dumps(self.cfg))
+        cfg_wb["clients"]["workbuddy"]["sound"] = True
+        self.assertEqual(
+            an.resolve_sound_setting("workbuddy", False, cfg_wb),
+            (True, "Windows Notify System Generic.wav"),
+        )
+        self.assertEqual(
+            an.resolve_sound_setting("workbuddy", True, cfg_wb),
+            (True, "Windows Notify Messaging.wav"),
+        )
+        self.assertEqual(an.resolve_sound_setting("codex", False, cfg_wb), (False, ""))
+
 
 class TestInstallerRoundTrip(unittest.TestCase):
     def test_standard_hook_idempotent_install_and_uninstall(self):

@@ -270,11 +270,21 @@ def apply_user_prefs(
     timeout: int | None = None,
     notify_subagents: bool | None = None,
     defer_fullscreen: bool | None = None,
+    sound: bool | None = None,
+    sound_clients: list[str] | None = None,
     dry_run: bool = False,
 ) -> None:
     if dry_run:
         return
-    if lang is None and layout is None and timeout is None and notify_subagents is None and defer_fullscreen is None:
+    if (
+        lang is None
+        and layout is None
+        and timeout is None
+        and notify_subagents is None
+        and defer_fullscreen is None
+        and sound is None
+        and not sound_clients
+    ):
         return
     data = _load_json_dict(USER_CONFIG) if USER_CONFIG.exists() else {}
     if lang in ("auto", "zh", "en"):
@@ -287,6 +297,12 @@ def apply_user_prefs(
         data["notify_subagents"] = bool(notify_subagents)
     if defer_fullscreen is not None:
         data["defer_when_fullscreen"] = bool(defer_fullscreen)
+    if sound is not None:
+        data["sound"] = bool(sound)
+    if sound_clients:
+        clients_cfg = data.setdefault("clients", {})
+        for c in sound_clients:
+            clients_cfg.setdefault(c, {})["sound"] = True
     _write_json(USER_CONFIG, data)
 
 
@@ -301,6 +317,8 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, help="Auto-dismiss cards after N seconds (0 = stay until dismissed)")
     parser.add_argument("--subagents", action="store_true", help="Also notify when delegated subagents finish")
     parser.add_argument("--defer-fullscreen", action="store_true", help="Queue notifications while a fullscreen game/app is active")
+    parser.add_argument("--sound", action="store_true", help="Enable Windows notification sound globally (default off)")
+    parser.add_argument("--sound-clients", help="Enable sound only for selected clients, e.g. workbuddy,dsh")
     parser.add_argument("--uninstall", action="store_true", help="Remove Agent Notifier hooks")
     parser.add_argument("--no-icons", action="store_true", help="Skip automatic local icon extraction")
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without writing files")
@@ -347,12 +365,18 @@ def main() -> None:
         print(f"  [{client:11s}] {msg}")
 
     if not args.uninstall:
+        snd_clients = [c.strip().lower() for c in (args.sound_clients or "").split(",") if c.strip()]
+        invalid_snd = [c for c in snd_clients if c not in ALL_CLIENTS]
+        if invalid_snd:
+            raise SystemExit(f"Unsupported --sound-clients value(s): {', '.join(invalid_snd)}")
         apply_user_prefs(
             lang=args.lang,
             layout=args.layout,
             timeout=args.timeout,
             notify_subagents=True if args.subagents else None,
             defer_fullscreen=True if args.defer_fullscreen else None,
+            sound=True if args.sound else None,
+            sound_clients=snd_clients or None,
             dry_run=args.dry_run,
         )
 

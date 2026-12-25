@@ -62,6 +62,7 @@ python install.py --uninstall
   - `auto_dismiss_seconds`: `0` (default, stays on screen) or `N` seconds with hover-pause (`--timeout 15`)
   - `notify_subagents`: `false` (default, main agent only) or `true` (`--subagents`)
   - `defer_when_fullscreen`: `false` (default, shows without stealing focus) or `true` to hold popups during fullscreen apps/games (`--defer-fullscreen`)
+  - `sound`: `false` (default, avoids doubling client chimes) or `true` globally; override per client via `clients.<name>.sound` or `--sound-clients workbuddy` (uses Windows 11 native notification chimes for done / error, or any custom `.wav`)
   - `language`: `"auto"` / `"en"` / `"zh"`
 - **Icons**: No third-party logos are bundled in this repo. `install.py` extracts icons from apps already installed on your PC into `icons_cache/` (git-ignored). Drop any PNG into `icons/<client>.png` to override.
 - **Scope**: Windows 10/11 desktop clients only (not terminal/CLI sessions).
@@ -116,6 +117,7 @@ python install.py --uninstall
   - `auto_dismiss_seconds`：`0`（默认一直常驻）或填正整数秒数自动关闭，悬停暂停倒计时（`--timeout 15`）
   - `notify_subagents`：`false`（默认仅主 Agent 弹窗）或 `true`（`--subagents`）
   - `defer_when_fullscreen`：`false`（默认弹出但不抢焦点）或 `true`（全屏游戏/演示期间暂缓弹出，`--defer-fullscreen`）
+  - `sound`：`false`（默认关闭，不与各客户端自带提示音叠音），可全局开启或按端单独开启（`clients.<客户端>.sound` 或 `--sound-clients workbuddy`，默认使用 Windows 11 原生完成/异常音，也可填自定义 `.wav`）
   - `language`：`"auto"` / `"zh"` / `"en"`
 - **图标说明**：仓库不含任何第三方官方图标；安装时自动从本机已装客户端提取图标缓存到 `icons_cache/`（不入库），也可把自定义 PNG 放进 `icons/<客户端名>.png` 替换。
 - **适用范围**：仅面向 Windows 10/11 桌面客户端，不适配纯命令行 / CLI 工具。
