@@ -22,7 +22,7 @@
 
 ## English
 
-### Got distracted while your agent was working? Missed the chime on a quick break?
+### Got distracted while your agent was running? Missed the chime on a quick break?
 
 **Keep the reminder on screen until you're ready.** **Agent Notifier** stacks persistent, non-focus-stealing cards in the bottom-right corner across desktop AI clients — one click jumps straight back to the finished conversation or window.
 
@@ -81,7 +81,7 @@ python install.py --uninstall
 
 ## 简体中文
 
-### 等 Agent 干活摸鱼忘了切回去？上个厕所错过了完成提示音？
+### 等待 Agent 运行期间摸鱼忘记切回？上个厕所错过了完成提示音？
 
 **让提醒一直待在右下角就行。** **Agent Notifier** 统一接管多款桌面 AI 客户端的完成提醒，常驻不消失、不抢游戏或办公焦点，点一下直接回到对应对话或窗口。
 
