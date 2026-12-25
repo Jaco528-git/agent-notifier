@@ -22,7 +22,9 @@
 
 ## English
 
-Windows native notifications vanish in seconds, making it easy to forget finished runs when juggling multiple desktop AI agent apps. **Agent Notifier** hooks into each desktop client and stacks compact, persistent, non-focus-stealing cards in the bottom-right corner — click **Focus** to jump straight back to the corresponding conversation or project window, or **Dismiss** when done.
+### Got distracted while your agent was working? Missed the chime on a quick break?
+
+**Keep the reminder on screen until you're ready.** **Agent Notifier** stacks persistent, non-focus-stealing cards in the bottom-right corner across desktop AI clients — one click jumps straight back to the finished conversation or window.
 
 ### Install
 
@@ -70,11 +72,13 @@ python install.py --uninstall
 
 ## 简体中文
 
+### 等 Agent 干活摸鱼忘了切回去？上个厕所错过了完成提示音？
+
+**让提醒一直待在右下角就行。** **Agent Notifier** 统一接管多款桌面 AI 客户端的完成提醒，常驻不消失、不抢游戏或办公焦点，点一下直接回到对应对话或窗口。
+
 <div align="center">
   <img src="docs/demo-zh.png" alt="Agent Notifier 中文实机效果" width="400" />
 </div>
-
-Windows 自带通知几秒就消失，同时开多个 AI 客户端跑任务很容易忘。**Agent Notifier** 统一接管多款桌面 AI Agent 客户端的完成提醒，在右下角叠放**常驻、不抢焦点**的卡片；点「切回窗口」直接跳回完成任务的对应对话或窗口，点「知道了」再关闭。
 
 ### 安装与卸载
 
