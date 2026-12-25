@@ -201,6 +201,14 @@ class TestInstallerRoundTrip(unittest.TestCase):
             self.assertNotIn("id: agent-notifier", yml.read_text(encoding="utf-8"))
             self.assertIn("id: ui-theme", yml.read_text(encoding="utf-8"))
 
+            # ensure_user_config creates config.json once and preserves existing user edits
+            user_cfg = Path(td) / "config.json"
+            install.ensure_user_config(ROOT / "config.default.json", user_cfg)
+            self.assertTrue(user_cfg.exists())
+            user_cfg.write_text('{"layout": "dual"}\n', encoding="utf-8")
+            install.ensure_user_config(ROOT / "config.default.json", user_cfg)
+            self.assertIn('"dual"', user_cfg.read_text(encoding="utf-8"))
+
 
 class TestRepositoryHygiene(unittest.TestCase):
     def test_no_third_party_icons_or_hardcoded_user_paths_in_tracked_files(self):

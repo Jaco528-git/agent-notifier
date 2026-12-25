@@ -7,7 +7,6 @@ config files, and extracts official icons from locally installed clients.
 Usage:
   python install.py                              Auto-detect & install
   python install.py --clients codex,claude       Install selected clients only
-  python install.py --lang en                    Force English UI in config.json
   python install.py --dry-run                    Preview changes without writing
   python install.py --uninstall                  Remove Agent Notifier hooks
 """
@@ -26,6 +25,7 @@ ROOT_DIR = Path(__file__).resolve().parent
 NOTIFIER_SCRIPT = ROOT_DIR / "agent_notifier.py"
 DSH_PLUGIN_TEMPLATE = ROOT_DIR / "plugins" / "dsh_task_done_plugin.mjs"
 DSH_PLUGIN_LOCAL = ROOT_DIR / "plugins" / "dsh_task_done_plugin.local.mjs"
+DEFAULT_CONFIG = ROOT_DIR / "config.default.json"
 USER_CONFIG = ROOT_DIR / "config.json"
 
 ALL_CLIENTS = ("codex", "claude", "antigravity", "dsh", "workbuddy")
@@ -264,46 +264,15 @@ def detect_installed_clients(home: Path) -> list[str]:
     return detected
 
 
-def apply_user_prefs(
-    lang: str | None = None,
-    layout: str | None = None,
-    timeout: int | None = None,
-    notify_subagents: bool | None = None,
-    defer_fullscreen: bool | None = None,
-    sound: bool | None = None,
-    sound_clients: list[str] | None = None,
-    dry_run: bool = False,
-) -> None:
+def ensure_user_config(default_path: Path = DEFAULT_CONFIG, user_path: Path = USER_CONFIG, dry_run: bool = False) -> str:
+    if user_path.exists():
+        return f"kept existing {user_path.name}"
     if dry_run:
-        return
-    if (
-        lang is None
-        and layout is None
-        and timeout is None
-        and notify_subagents is None
-        and defer_fullscreen is None
-        and sound is None
-        and not sound_clients
-    ):
-        return
-    data = _load_json_dict(USER_CONFIG) if USER_CONFIG.exists() else {}
-    if lang in ("auto", "zh", "en"):
-        data["language"] = lang
-    if layout in ("single", "dual"):
-        data["layout"] = layout
-    if timeout is not None:
-        data["auto_dismiss_seconds"] = max(0, int(timeout))
-    if notify_subagents is not None:
-        data["notify_subagents"] = bool(notify_subagents)
-    if defer_fullscreen is not None:
-        data["defer_when_fullscreen"] = bool(defer_fullscreen)
-    if sound is not None:
-        data["sound"] = bool(sound)
-    if sound_clients:
-        clients_cfg = data.setdefault("clients", {})
-        for c in sound_clients:
-            clients_cfg.setdefault(c, {})["sound"] = True
-    _write_json(USER_CONFIG, data)
+        return f"[dry-run] would create {user_path.name} from {default_path.name}"
+    if default_path.exists():
+        shutil.copy2(default_path, user_path)
+        return f"created {user_path.name} (edit anytime to customize)"
+    return "skipped (config.default.json not found)"
 
 
 def main() -> None:
@@ -312,13 +281,6 @@ def main() -> None:
         "--clients",
         help=f"Comma-separated clients to configure ({','.join(ALL_CLIENTS)}). Defaults to auto-detected.",
     )
-    parser.add_argument("--lang", choices=("auto", "zh", "en"), help="Set UI language preference in config.json")
-    parser.add_argument("--layout", choices=("single", "dual"), help="Card layout: single (top-right × + full-width Focus, default) or dual (right badge + 62/38 split)")
-    parser.add_argument("--timeout", type=int, help="Auto-dismiss cards after N seconds (0 = stay until dismissed)")
-    parser.add_argument("--subagents", action="store_true", help="Also notify when delegated subagents finish")
-    parser.add_argument("--defer-fullscreen", action="store_true", help="Queue notifications while a fullscreen game/app is active")
-    parser.add_argument("--sound", action="store_true", help="Enable Windows notification sound globally (default off)")
-    parser.add_argument("--sound-clients", help="Enable sound only for selected clients, e.g. workbuddy,dsh")
     parser.add_argument("--uninstall", action="store_true", help="Remove Agent Notifier hooks")
     parser.add_argument("--no-icons", action="store_true", help="Skip automatic local icon extraction")
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without writing files")
@@ -355,7 +317,8 @@ def main() -> None:
                 msg = uninstall_standard_stop_hook(target_path, dry_run=args.dry_run)
         else:
             cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT)
-            sub_cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT, subagent=True) if args.subagents else None
+            # Always register SubagentStop too; agent_notifier filters it using notify_subagents in config.json.
+            sub_cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT, subagent=True)
             if client == "antigravity":
                 msg = install_antigravity_hook(target_path, cmd, dry_run=args.dry_run)
             elif client == "dsh":
@@ -365,20 +328,8 @@ def main() -> None:
         print(f"  [{client:11s}] {msg}")
 
     if not args.uninstall:
-        snd_clients = [c.strip().lower() for c in (args.sound_clients or "").split(",") if c.strip()]
-        invalid_snd = [c for c in snd_clients if c not in ALL_CLIENTS]
-        if invalid_snd:
-            raise SystemExit(f"Unsupported --sound-clients value(s): {', '.join(invalid_snd)}")
-        apply_user_prefs(
-            lang=args.lang,
-            layout=args.layout,
-            timeout=args.timeout,
-            notify_subagents=True if args.subagents else None,
-            defer_fullscreen=True if args.defer_fullscreen else None,
-            sound=True if args.sound else None,
-            sound_clients=snd_clients or None,
-            dry_run=args.dry_run,
-        )
+        cfg_msg = ensure_user_config(dry_run=args.dry_run)
+        print(f"  [{'config':11s}] {cfg_msg}")
 
     if not args.uninstall and not args.no_icons and not args.dry_run:
         print("\nExtracting icons from locally installed clients into icons_cache/:")
@@ -392,7 +343,8 @@ def main() -> None:
         print("  Clients with hook security prompts (such as Codex and Claude) may ask")
         print("  you to review and approve this local Stop hook on first run. Verify the")
         print("  command points to your local agent_notifier.py before approving.")
-        print("\nTest the popup immediately:")
+        print("\nCustomize layout, auto-dismiss, subagents, fullscreen, or sound anytime in config.json.")
+        print("Test the popup immediately:")
         print(f"  python \"{NOTIFIER_SCRIPT}\" --demo")
 
 
