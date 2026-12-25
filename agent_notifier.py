@@ -777,6 +777,14 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
     defer_fullscreen = bool(cfg.get("defer_when_fullscreen", False))
 
     user32 = ctypes.windll.user32
+    user32.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+    user32.GetAncestor.restype = wt.HWND
+    user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = wt.LONG
+    user32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, wt.LONG]
+    user32.SetWindowLongW.restype = wt.LONG
+    user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+    user32.SetWindowPos.restype = wt.BOOL
     dpi = user32.GetDpiForSystem() or 96
     scale = dpi / 96.0
     px = lambda n: max(1, int(round(n * scale)))
@@ -1000,15 +1008,15 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
                 win.deiconify()
                 win.update_idletasks()
                 apply_window_style()
-                user32.SetWindowPos(get_top_hwnd(), -1, x, y, w, h, 0x0010 | 0x0040)
+                user32.SetWindowPos(get_top_hwnd(), wt.HWND(-1), x, y, w, h, 0x0010 | 0x0040)
             finally:
                 root.after(80, _remove_cbt_guard)
             shown_once = True
             return
         apply_window_style()
         hwnd = get_top_hwnd()
-        # HWND_TOPMOST (-1), SWP_NOACTIVATE (0x0010) | SWP_SHOWWINDOW (0x0040)
-        user32.SetWindowPos(hwnd, -1, x, y, w, h, 0x0010 | 0x0040)
+        # Typed 64-bit HWND_TOPMOST (-1), SWP_NOACTIVATE (0x0010) | SWP_SHOWWINDOW (0x0040)
+        user32.SetWindowPos(hwnd, wt.HWND(-1), x, y, w, h, 0x0010 | 0x0040)
 
     def dismiss_card(card_id: str) -> None:
         nonlocal cards
