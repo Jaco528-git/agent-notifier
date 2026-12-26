@@ -3,7 +3,7 @@ for AI agents (Codex, Claude, Antigravity/Gemini, DeepSeek Harness,
 WorkBuddy, and custom agents).
 
 Usage:
-  python agent_notifier.py --hook <client> [--subagent]
+  python agent_notifier.py --hook <client> [--subagent] [--event <stop|approval|decision|notification>]
   python agent_notifier.py --ui [--lang auto|zh|en]
   python agent_notifier.py --demo [--lang auto|zh|en]
   python agent_notifier.py --self-test
@@ -48,20 +48,33 @@ MUTEX_NAME = "Local\\AgentNotifierUI_v1"
 
 I18N = {
     "zh": {
-        "header": "任务完成提醒（{n}）",
+        "header": "任务提醒（{n}）",
         "clear_all": "全部关闭",
         "done": "已完成",
         "subagent_done": "子任务完成",
+        "approval": "待审批",
+        "decision": "待决策",
+        "attention": "待确认",
         "error": "异常中断",
         "project_prefix": "项目：",
         "task_prefix": "任务：",
         "default_done": "本轮任务已完成，等待查看结果",
         "default_error": "任务执行过程中出现错误",
+        "att_approval_default": "操作需要你的审批才能继续",
+        "att_decision_default": "需要你的确认或决策才能继续",
+        "att_plan": "方案已就绪，等待确认是否继续执行",
+        "att_cmd_prefix": "请求执行命令：",
+        "att_file_prefix": "请求修改文件：",
+        "att_url_prefix": "请求访问：",
+        "att_tool_prefix": "请求授权工具：",
+        "att_decision_prefix": "等待决策：",
         "err_max_invocations": "已达到最大调用次数限制，任务中断",
         "err_max_tokens": "已达到上下文 / Token 上限，任务中断",
         "err_blocked": "任务受阻中断，等待处理",
         "err_no_reply": "模型不可用或未返回回复，任务中断",
         "focus": "切回窗口",
+        "focus_approval": "切回审批",
+        "focus_decision": "切回决策",
         "dismiss": "知道了",
     },
     "en": {
@@ -69,18 +82,50 @@ I18N = {
         "clear_all": "Clear all",
         "done": "Done",
         "subagent_done": "Subagent Done",
+        "approval": "Approval",
+        "decision": "Decision",
+        "attention": "Action Needed",
         "error": "Error",
         "project_prefix": "Project: ",
         "task_prefix": "Task: ",
         "default_done": "Turn completed and ready for review.",
         "default_error": "An error occurred during execution.",
+        "att_approval_default": "Waiting for your approval to continue.",
+        "att_decision_default": "Waiting for your decision to continue.",
+        "att_plan": "Plan ready — waiting for your confirmation.",
+        "att_cmd_prefix": "Approve command: ",
+        "att_file_prefix": "Approve file edit: ",
+        "att_url_prefix": "Approve URL: ",
+        "att_tool_prefix": "Approve tool: ",
+        "att_decision_prefix": "Question: ",
         "err_max_invocations": "Stopped: reached maximum invocation limit.",
         "err_max_tokens": "Stopped: reached token budget limit.",
         "err_blocked": "Stopped: task blocked and needs attention.",
         "err_no_reply": "Model unavailable or returned no reply.",
         "focus": "Focus",
+        "focus_approval": "Review",
+        "focus_decision": "Respond",
         "dismiss": "Dismiss",
     },
+}
+
+ATTENTION_DECISION_TOOLS = {
+    "ask_question",
+    "askuserquestion",
+    "ask_user_question",
+    "questionrequest",
+    "request_user_input",
+    "exitplanmode",
+    "exit_plan_mode",
+    "plan_review",
+    "plan-review",
+}
+
+PLAN_APPROVAL_TOOLS = {
+    "exitplanmode",
+    "exit_plan_mode",
+    "plan_review",
+    "plan-review",
 }
 
 CANCEL_REASONS = {
@@ -108,10 +153,12 @@ FALLBACK_CONFIG = {
     "layout": "single",
     "max_cards": 6,
     "auto_dismiss_seconds": 0,
+    "notify_attention": True,
     "notify_subagents": False,
     "defer_when_fullscreen": False,
     "sound": False,
     "sound_done": "Windows Notify System Generic.wav",
+    "sound_attention": "Windows Notify Messaging.wav",
     "sound_error": "Windows Notify Messaging.wav",
     "auto_extract_icons": True,
     "ui": {
@@ -205,7 +252,12 @@ def detect_language(setting: str = "auto") -> str:
         return "en"
 
 
-def resolve_sound_setting(source: str, is_error: bool, cfg: dict) -> tuple[bool, str]:
+def resolve_sound_setting(
+    source: str,
+    is_error: bool,
+    cfg: dict,
+    is_attention: bool = False,
+) -> tuple[bool, str]:
     """Return (enabled, wav_name_or_path) for a given client and status."""
     meta = cfg.get("clients", {}).get(source, {})
     client_sound = meta.get("sound", None)
@@ -224,6 +276,13 @@ def resolve_sound_setting(source: str, is_error: bool, cfg: dict) -> tuple[bool,
         return False, ""
     if is_error:
         name = str(meta.get("sound_error") or cfg.get("sound_error") or "Windows Notify Messaging.wav").strip()
+    elif is_attention:
+        name = str(
+            meta.get("sound_attention")
+            or cfg.get("sound_attention")
+            or cfg.get("sound_error")
+            or "Windows Notify Messaging.wav"
+        ).strip()
     else:
         name = custom_done or str(cfg.get("sound_done") or "Windows Notify System Generic.wav").strip()
     return True, name
@@ -242,24 +301,27 @@ def _locate_wav(name_or_path: str) -> Path | None:
 
 
 def play_notification_sound(items: list[dict], cfg: dict) -> bool:
-    """Play one non-blocking sound for the latest audible item in the batch."""
+    """Play one non-blocking sound for the highest-priority audible item in the batch."""
     if not items or winsound is None:
         return False
-    # Prefer an error item if any audible item is an error; otherwise use the newest audible item.
-    chosen: tuple[bool, str] | None = None
+    # Priority: error (2) > attention (1) > done (0), preferring newest within the same priority.
+    chosen: tuple[int, str] | None = None
     for it in reversed(items):
         is_err = bool(it.get("is_error"))
-        enabled, name = resolve_sound_setting(it.get("source", "antigravity"), is_err, cfg)
+        is_att = bool(it.get("is_attention")) or it.get("kind") == "attention"
+        prio = 2 if is_err else (1 if is_att else 0)
+        enabled, name = resolve_sound_setting(
+            it.get("source", "antigravity"), is_err, cfg, is_attention=is_att
+        )
         if not enabled:
             continue
-        if is_err:
-            chosen = (True, name)
-            break
-        if chosen is None:
-            chosen = (False, name)
+        if chosen is None or prio > chosen[0]:
+            chosen = (prio, name)
+            if prio == 2:
+                break
     if chosen is None:
         return False
-    is_err, name = chosen
+    prio, name = chosen
     try:
         wav_path = _locate_wav(name)
         if wav_path is not None:
@@ -268,7 +330,7 @@ def play_notification_sound(items: list[dict], cfg: dict) -> bool:
                 winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
             )
         else:
-            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION if is_err else winsound.MB_ICONASTERISK)
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION if prio >= 1 else winsound.MB_ICONASTERISK)
         return True
     except Exception:
         return False
@@ -662,13 +724,241 @@ def is_subagent_payload(source: str, payload: dict, cli_subagent: bool = False) 
     return False
 
 
+def _extract_session_key(source: str, payload: dict, deep_link: str = "") -> str:
+    if deep_link:
+        return deep_link
+    for key in (
+        "thread_id",
+        "codex_thread_id",
+        "session_id",
+        "conversationId",
+        "conversation_id",
+        "chat_id",
+    ):
+        val = str(payload.get(key) or "").strip()
+        if val:
+            return f"{source}:{val}"
+    return ""
+
+
+def _extract_question_text(tool_args: dict, payload: dict) -> str:
+    qs = tool_args.get("questions")
+    if isinstance(qs, list) and qs:
+        first = qs[0]
+        if isinstance(first, dict):
+            q = str(first.get("question") or first.get("header") or first.get("title") or "").strip()
+            if q:
+                return q
+        elif isinstance(first, str) and first.strip():
+            return first.strip()
+    for src in (tool_args, payload):
+        if not isinstance(src, dict):
+            continue
+        for key in ("question", "prompt", "message", "title", "description"):
+            val = str(src.get(key) or "").strip()
+            if val:
+                return val
+    return ""
+
+
+def _parse_attention_event(payload: dict, tr: dict, cli_event: str = "") -> tuple[str, str] | None:
+    """Detect approval/decision hooks (PermissionRequest, PreToolUse on question tools,
+    Notification permission/elicitation, or DSH approval/asked).
+
+    Returns:
+      ("approval", summary) or ("decision", summary) for actionable alerts,
+      ("ignore", "") for non-actionable attention hooks that must NOT fall through to Stop,
+      None for regular Stop / SubagentStop / turn-end payloads.
+    """
+    hook_ev = str(payload.get("hook_event_name") or payload.get("hookEventName") or "").strip().lower()
+    ev = str(payload.get("event_kind") or cli_event or "").strip().lower()
+
+    if ev not in ("approval", "decision", "notification") and hook_ev not in (
+        "permissionrequest",
+        "pretooluse",
+        "notification",
+        "elicitation",
+    ):
+        return None
+
+    tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+    tool_name = str(payload.get("tool_name") or payload.get("tool") or tc.get("name") or "").strip()
+    tn_low = tool_name.lower()
+
+    raw_args = payload.get("tool_input")
+    if isinstance(raw_args, str) and raw_args.strip().startswith("{"):
+        try:
+            raw_args = json.loads(raw_args)
+        except Exception:
+            raw_args = {}
+    if not isinstance(raw_args, dict):
+        raw_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+    tool_args = raw_args
+
+    # 1. Notification hook (Claude / WorkBuddy): only alert on permission or elicitation prompts.
+    if ev == "notification" or hook_ev == "notification":
+        ntype = str(
+            payload.get("notification_type") or payload.get("notificationType") or payload.get("type") or ""
+        ).strip().lower()
+        msg = clean_preview(str(payload.get("message") or payload.get("title") or "").strip(), 88)
+        if ntype == "permission_prompt":
+            return "approval", (msg or tr["att_approval_default"])
+        if ntype in ("elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", "question", "decision"):
+            return "decision", (msg or tr["att_decision_default"])
+        return "ignore", ""
+
+    # 2. MCP Elicitation hook (Claude)
+    if hook_ev == "elicitation":
+        msg = clean_preview(str(payload.get("message") or payload.get("title") or "").strip(), 88)
+        return "decision", (msg or tr["att_decision_default"])
+
+    # 3. PreToolUse / decision tool (ask_question, AskUserQuestion, request_user_input, ask_user_question)
+    if ev == "decision" or hook_ev == "pretooluse":
+        if hook_ev == "pretooluse" and tn_low not in ATTENTION_DECISION_TOOLS and ev != "decision":
+            return "ignore", ""
+        if tn_low in PLAN_APPROVAL_TOOLS:
+            return "decision", tr["att_plan"]
+        q = _extract_question_text(tool_args, payload)
+        summary = f"{tr['att_decision_prefix']}{clean_preview(q, 82)}" if q else tr["att_decision_default"]
+        return "decision", summary
+
+    # 4. PermissionRequest / approval (Claude, Codex, WorkBuddy, DSH approval/asked)
+    if tn_low in PLAN_APPROVAL_TOOLS:
+        return "decision", tr["att_plan"]
+    if tn_low in ATTENTION_DECISION_TOOLS:
+        q = _extract_question_text(tool_args, payload)
+        summary = f"{tr['att_decision_prefix']}{clean_preview(q, 82)}" if q else tr["att_decision_default"]
+        return "decision", summary
+
+    cmd = str(
+        tool_args.get("command")
+        or tool_args.get("CommandLine")
+        or tool_args.get("cmd")
+        or payload.get("command")
+        or ""
+    ).strip()
+    if cmd:
+        return "approval", f"{tr['att_cmd_prefix']}{clean_preview(cmd, 80)}"
+
+    fp = str(
+        tool_args.get("file_path")
+        or tool_args.get("path")
+        or tool_args.get("Path")
+        or tool_args.get("TargetFile")
+        or tool_args.get("AbsolutePath")
+        or payload.get("file_path")
+        or ""
+    ).strip()
+    if fp:
+        fname = Path(fp).name or fp
+        return "approval", f"{tr['att_file_prefix']}{clean_preview(fname, 76)}"
+
+    url = str(tool_args.get("url") or tool_args.get("Url") or payload.get("url") or "").strip()
+    if url:
+        return "approval", f"{tr['att_url_prefix']}{clean_preview(url, 80)}"
+
+    msg = str(
+        payload.get("message")
+        or payload.get("reason")
+        or payload.get("title")
+        or tool_args.get("description")
+        or tool_args.get("reason")
+        or ""
+    ).strip()
+    if msg:
+        return "approval", clean_preview(msg, 88)
+
+    if tool_name:
+        return "approval", f"{tr['att_tool_prefix']}{clean_preview(tool_name, 76)}"
+
+    return "approval", tr["att_approval_default"]
+
+
+def _merge_cards(existing: list[dict], incoming: list[dict], max_cards: int) -> list[dict]:
+    """Append incoming cards while deduplicating repeated attention prompts and
+    clearing stale attention cards once the same session finishes or errors."""
+    cards = list(existing)
+    for ni in incoming:
+        ni.setdefault("_elapsed", 0.0)
+        src = ni.get("source", "")
+        sk = str(ni.get("session_key") or "")
+        kind = ni.get("kind") or (
+            "error" if ni.get("is_error") else ("attention" if ni.get("is_attention") else "done")
+        )
+        if sk:
+            cards = [
+                c
+                for c in cards
+                if not (
+                    c.get("source") == src
+                    and str(c.get("session_key") or "") == sk
+                    and (c.get("kind") == "attention" or bool(c.get("is_attention")))
+                )
+            ]
+        elif kind == "attention":
+            cards = [
+                c
+                for c in cards
+                if not (
+                    c.get("source") == src
+                    and (c.get("kind") == "attention" or bool(c.get("is_attention")))
+                    and c.get("summary") == ni.get("summary")
+                )
+            ]
+        cards.append(ni)
+    if len(cards) > max_cards:
+        del cards[:-max_cards]
+    return cards
+
+
 def parse_hook_payload(
     source: str,
     payload: dict,
     cfg: dict | None = None,
     lang_override: str = "auto",
     cli_subagent: bool = False,
+    cli_event: str = "",
 ) -> dict | None:
+    cfg = cfg or load_config()
+    clients = cfg.get("clients", {})
+    lang = detect_language(lang_override if lang_override != "auto" else cfg.get("language", "auto"))
+    tr = I18N[lang]
+
+    cwd = str(payload.get("cwd") or "").strip()
+    if not cwd:
+        roots = payload.get("workspacePaths") or payload.get("workspace_roots") or []
+        if isinstance(roots, list) and roots:
+            cwd = str(roots[0])
+    project = Path(cwd).name if cwd else ""
+    src_key = source if source in clients else "antigravity"
+    deep_link = build_deep_link(src_key, payload)
+    title_hint = str(payload.get("session_title") or payload.get("conversationTitle") or "").strip()
+    session_key = _extract_session_key(src_key, payload, deep_link)
+
+    # Check approval / decision events first (always notify when enabled, even if triggered by a subagent).
+    att = _parse_attention_event(payload, tr, cli_event=cli_event)
+    if att is not None:
+        att_type, att_summary = att
+        if att_type == "ignore" or not bool(cfg.get("notify_attention", True)):
+            return None
+        status = tr["approval"] if att_type == "approval" else (tr["decision"] if att_type == "decision" else tr["attention"])
+        return {
+            "id": f"{time.time_ns()}_{os.getpid()}",
+            "source": src_key,
+            "kind": "attention",
+            "attention_type": att_type,
+            "is_error": False,
+            "is_attention": True,
+            "is_subagent": is_subagent_payload(source, payload, cli_subagent=cli_subagent),
+            "status": status,
+            "project": project,
+            "summary": att_summary,
+            "deep_link": deep_link,
+            "title_hint": title_hint,
+            "session_key": session_key,
+            "time": datetime.now().strftime("%H:%M:%S"),
+        }
+
     if payload.get("stop_hook_active") is True:
         return None
     reason = str(
@@ -680,14 +970,9 @@ def parse_hook_payload(
     if reason.lower() in CANCEL_REASONS:
         return None
 
-    cfg = cfg or load_config()
     is_sub = is_subagent_payload(source, payload, cli_subagent=cli_subagent)
     if is_sub and not bool(cfg.get("notify_subagents", False)):
         return None
-
-    clients = cfg.get("clients", {})
-    lang = detect_language(lang_override if lang_override != "auto" else cfg.get("language", "auto"))
-    tr = I18N[lang]
 
     err = str(payload.get("error") or "").strip()
     is_error = bool(err) or reason.lower() in ERROR_REASONS
@@ -701,13 +986,6 @@ def parse_hook_payload(
                 no_model_reply = True
             elif tail_msg:
                 err = tail_msg
-
-    cwd = str(payload.get("cwd") or "").strip()
-    if not cwd:
-        roots = payload.get("workspacePaths") or payload.get("workspace_roots") or []
-        if isinstance(roots, list) and roots:
-            cwd = str(roots[0])
-    project = Path(cwd).name if cwd else ""
 
     if is_error:
         if no_model_reply:
@@ -738,19 +1016,20 @@ def parse_hook_payload(
     else:
         status = tr["done"]
 
-    src_key = source if source in clients else "antigravity"
-    deep_link = build_deep_link(src_key, payload)
-    title_hint = str(payload.get("session_title") or payload.get("conversationTitle") or "").strip()
     return {
         "id": f"{time.time_ns()}_{os.getpid()}",
         "source": src_key,
+        "kind": "error" if is_error else "done",
+        "attention_type": "",
         "is_error": is_error,
+        "is_attention": False,
         "is_subagent": is_sub,
         "status": status,
         "project": project,
         "summary": summary,
         "deep_link": deep_link,
         "title_hint": title_hint,
+        "session_key": session_key,
         "time": datetime.now().strftime("%H:%M:%S"),
     }
 
@@ -787,20 +1066,33 @@ def spawn_ui(lang: str = "auto", layout: str = "") -> None:
     )
 
 
-def run_hook(source: str, lang: str = "auto", cli_subagent: bool = False) -> None:
+def run_hook(
+    source: str,
+    lang: str = "auto",
+    cli_subagent: bool = False,
+    cli_event: str = "",
+) -> None:
     try:
         cfg = load_config()
         raw = sys.stdin.read() if not sys.stdin.isatty() else ""
         payload = json.loads(raw) if raw.strip() else {}
         if not isinstance(payload, dict):
             payload = {}
-        item = parse_hook_payload(source, payload, cfg=cfg, lang_override=lang, cli_subagent=cli_subagent)
+        item = parse_hook_payload(
+            source,
+            payload,
+            cfg=cfg,
+            lang_override=lang,
+            cli_subagent=cli_subagent,
+            cli_event=cli_event,
+        )
         if item is not None:
             enqueue_item(item)
             spawn_ui(lang=lang)
     except Exception:
         log_error(f"hook({source}): {traceback.format_exc()}")
 
+    # Always return passive non-blocking JSON so native permission/question UI proceeds normally.
     if source == "antigravity":
         sys.stdout.write('{"decision":"allow"}\n')
     else:
@@ -947,12 +1239,10 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
     scale = dpi / 96.0
     px = lambda n: max(1, int(round(n * scale)))
 
-    cards: list[dict] = drain_queue()
+    cards: list[dict] = _merge_cards([], drain_queue(), max_cards)
     if not cards:
         kernel32.CloseHandle(mutex)
         return
-    for c in cards:
-        c.setdefault("_elapsed", 0.0)
 
     # Thread-local WH_CBT hook cancels Win32 activation ONLY while showing/mapping
     # the window (suppress_activate=True), then lets normal mouse clicks flow through
@@ -1215,11 +1505,33 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
             source = item.get("source", "antigravity")
             meta = clients.get(source) or next(iter(clients.values()))
             is_err = bool(item.get("is_error"))
-            accent = "#D93025" if is_err else meta.get("accent", "#4D6BFE")
-            grad_stops = ["#D93025"] if is_err else meta.get("accent_gradient", [accent])
-            pill_stops = ["#FCE8E6"] if is_err else meta.get("pill_gradient", [meta.get("pill_bg", "#EEF4FF")])
-            pill_fg = "#A50E0E" if is_err else meta.get("pill_fg", "#1E293B")
-            status_text = item.get("status") or (tr["error"] if is_err else tr["done"])
+            is_att = (not is_err) and (bool(item.get("is_attention")) or item.get("kind") == "attention")
+            att_type = str(item.get("attention_type") or "").strip().lower()
+            if is_err:
+                accent = "#D93025"
+                grad_stops = ["#D93025"]
+                pill_stops = ["#FCE8E6"]
+                pill_fg = "#A50E0E"
+                focus_label = tr["focus"]
+            elif is_att:
+                accent = "#D97706"
+                grad_stops = ["#F59E0B", "#D97706"]
+                pill_stops = ["#FEF3C7"]
+                pill_fg = "#92400E"
+                focus_label = (
+                    tr["focus_approval"]
+                    if att_type == "approval"
+                    else (tr["focus_decision"] if att_type == "decision" else tr["focus"])
+                )
+            else:
+                accent = meta.get("accent", "#4D6BFE")
+                grad_stops = meta.get("accent_gradient", [accent])
+                pill_stops = meta.get("pill_gradient", [meta.get("pill_bg", "#EEF4FF")])
+                pill_fg = meta.get("pill_fg", "#1E293B")
+                focus_label = tr["focus"]
+            status_text = item.get("status") or (
+                tr["error"] if is_err else (tr["attention"] if is_att else tr["done"])
+            )
             cid = item["id"]
             proj = item.get("project", "")
             summary = item.get("summary", tr["default_done"])
@@ -1344,6 +1656,16 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
                         _draw_rounded_fill(b1_w, b_h, px(6), card_bg, ["#B91C1C"]), master=root
                     )
                     b1_fg = "#FFFFFF"
+                elif is_att:
+                    b1_norm = ImageTk.PhotoImage(
+                        _draw_grad_outline_btn(b1_w, b_h, px(6), max(2, px(1.5)), card_bg, grad_stops, "#FFFBEB"),
+                        master=root,
+                    )
+                    b1_hov = ImageTk.PhotoImage(
+                        _draw_grad_outline_btn(b1_w, b_h, px(6), max(2, px(1.5)), card_bg, grad_stops, "#FEF3C7"),
+                        master=root,
+                    )
+                    b1_fg = "#92400E"
                 else:
                     b1_norm = ImageTk.PhotoImage(
                         _draw_grad_outline_btn(b1_w, b_h, px(6), max(2, px(1.5)), card_bg, grad_stops, card_bg),
@@ -1359,7 +1681,7 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
                 t1 = f"focus_{idx}"
                 b1_bg_id = cv.create_image(x0, y_btn, anchor="nw", image=b1_norm, tags=(t1,))
                 cv.create_text(
-                    x0 + b1_w / 2, y_btn + b_h / 2, text=tr["focus"], fill=b1_fg, font=f_btn_primary, tags=(t1,)
+                    x0 + b1_w / 2, y_btn + b_h / 2, text=focus_label, fill=b1_fg, font=f_btn_primary, tags=(t1,)
                 )
                 cv.tag_bind(t1, "<Enter>", lambda _e, c=cv, i=b1_bg_id, im=b1_hov: (c.itemconfigure(i, image=im), c.configure(cursor="hand2")))
                 cv.tag_bind(t1, "<Leave>", lambda _e, c=cv, i=b1_bg_id, im=b1_norm: (c.itemconfigure(i, image=im), c.configure(cursor="")))
@@ -1450,9 +1772,9 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
                 btn_row.pack(fill="x")
                 tk.Button(
                     btn_row,
-                    text=tr["focus"],
-                    bg="#D93025" if is_err else card_bg,
-                    fg="#FFFFFF" if is_err else "#1E293B",
+                    text=focus_label,
+                    bg="#D93025" if is_err else ("#FFFBEB" if is_att else card_bg),
+                    fg="#FFFFFF" if is_err else ("#92400E" if is_att else "#1E293B"),
                     bd=1,
                     relief="solid",
                     cursor="hand2",
@@ -1490,11 +1812,7 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
         changed = False
         new_items = drain_queue()
         if new_items:
-            for ni in new_items:
-                ni.setdefault("_elapsed", 0.0)
-            cards.extend(new_items)
-            if len(cards) > max_cards:
-                del cards[:-max_cards]
+            cards = _merge_cards(cards, new_items, max_cards)
             changed = True
             if defer_fullscreen and is_fullscreen_busy():
                 pending_sound_items.extend(new_items)
@@ -1620,9 +1938,15 @@ def main() -> None:
     lang = "auto"
     layout = ""
     cli_subagent = False
+    cli_event = ""
     if "--subagent" in args:
         cli_subagent = True
         args = [a for a in args if a != "--subagent"]
+    if "--event" in args:
+        idx = args.index("--event")
+        if idx + 1 < len(args):
+            cli_event = args[idx + 1].strip().lower()
+            args = args[:idx] + args[idx + 2 :]
     if "--lang" in args:
         idx = args.index("--lang")
         if idx + 1 < len(args):
@@ -1635,7 +1959,7 @@ def main() -> None:
             args = args[:idx] + args[idx + 2 :]
 
     if len(args) >= 2 and args[0] == "--hook":
-        run_hook(args[1].lower(), lang=lang, cli_subagent=cli_subagent)
+        run_hook(args[1].lower(), lang=lang, cli_subagent=cli_subagent, cli_event=cli_event)
     elif args == ["--ui"]:
         run_ui(lang_override=lang, layout_override=layout)
     elif args == ["--demo"]:
@@ -1644,7 +1968,7 @@ def main() -> None:
         run_self_test()
     else:
         print(
-            "Usage: agent_notifier.py --hook <codex|claude|antigravity|dsh|workbuddy> [--subagent] "
+            "Usage: agent_notifier.py --hook <codex|claude|antigravity|dsh|workbuddy> [--subagent] [--event <stop|approval|decision|notification>] "
             "| --ui | --demo [--lang zh|en] [--layout single|dual] | --self-test"
         )
 

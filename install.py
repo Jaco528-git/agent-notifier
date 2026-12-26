@@ -36,12 +36,22 @@ def _posix(p: Path) -> str:
     return str(p.resolve()).replace("\\", "/")
 
 
-def _hook_command(client: str, python_exe: Path, script_path: Path, subagent: bool = False) -> str:
+def _hook_command(
+    client: str,
+    python_exe: Path,
+    script_path: Path,
+    subagent: bool = False,
+    event: str = "",
+) -> str:
     py = _posix(python_exe)
     sc = _posix(script_path)
     py_q = f'"{py}"' if " " in py else py
     sc_q = f'"{sc}"' if " " in sc else sc
-    extra = " --subagent" if subagent else ""
+    extra = ""
+    if subagent:
+        extra += " --subagent"
+    if event:
+        extra += f" --event {event}"
     return f"{py_q} -X utf8 {sc_q} --hook {client}{extra}"
 
 
@@ -95,37 +105,65 @@ def _clean_hook_event_list(event_list: list) -> tuple[list, bool]:
     return cleaned, changed
 
 
+def _upsert_hook_group(hooks: dict, event_name: str, command: str, matcher: str | None = None) -> None:
+    ev_list = hooks.setdefault(event_name, [])
+    if not isinstance(ev_list, list):
+        raise ValueError(f"Unexpected hooks.{event_name} type")
+    cleaned, _ = _clean_hook_event_list(ev_list)
+    entry: dict = {"hooks": [{"type": "command", "command": command, "timeout": 10}]}
+    if matcher is not None:
+        entry["matcher"] = matcher
+    cleaned.append(entry)
+    hooks[event_name] = cleaned
+
+
 def install_standard_stop_hook(
     config_path: Path,
     client: str,
     cmd: str,
     dry_run: bool = False,
     subagent_cmd: str | None = None,
+    approval_cmd: str | None = None,
+    decision_cmd: str | None = None,
+    notification_cmd: str | None = None,
 ) -> str:
-    """Install into Codex (~/.codex/hooks.json), Claude (~/.claude/settings.json),
-    or WorkBuddy (~/.workbuddy/settings.json)."""
+    """Install Stop, SubagentStop, approval (PermissionRequest), and decision hooks
+    into Codex (~/.codex/hooks.json), Claude (~/.claude/settings.json), or
+    WorkBuddy (~/.workbuddy/settings.json)."""
     data = _load_json_dict(config_path)
     hooks = data.setdefault("hooks", {})
-    stop_list = hooks.setdefault("Stop", [])
-    if not isinstance(stop_list, list):
-        raise ValueError(f"Unexpected hooks.Stop type in {config_path}")
 
-    cleaned, _ = _clean_hook_event_list(stop_list)
-    cleaned.append({"hooks": [{"type": "command", "command": cmd, "timeout": 10}]})
-    hooks["Stop"] = cleaned
+    _upsert_hook_group(hooks, "Stop", cmd)
 
     if subagent_cmd:
-        sub_list = hooks.setdefault("SubagentStop", [])
-        if isinstance(sub_list, list):
-            sub_clean, _ = _clean_hook_event_list(sub_list)
-            sub_clean.append({"hooks": [{"type": "command", "command": subagent_cmd, "timeout": 10}]})
-            hooks["SubagentStop"] = sub_clean
+        _upsert_hook_group(hooks, "SubagentStop", subagent_cmd)
     elif isinstance(hooks.get("SubagentStop"), list):
         sub_clean, _ = _clean_hook_event_list(hooks["SubagentStop"])
         if sub_clean:
             hooks["SubagentStop"] = sub_clean
         else:
             hooks.pop("SubagentStop", None)
+
+    if approval_cmd:
+        _upsert_hook_group(hooks, "PermissionRequest", approval_cmd)
+
+    if decision_cmd:
+        if client == "codex":
+            decision_matcher = "request_user_input"
+        elif client == "workbuddy":
+            decision_matcher = "AskUserQuestion|QuestionRequest"
+        else:
+            decision_matcher = "AskUserQuestion"
+        _upsert_hook_group(hooks, "PreToolUse", decision_cmd, matcher=decision_matcher)
+
+    # Codex does not define a Notification hook event; register Notification only for Claude/WorkBuddy.
+    if notification_cmd and client in ("claude", "workbuddy"):
+        _upsert_hook_group(
+            hooks,
+            "Notification",
+            notification_cmd,
+            matcher="permission_prompt|elicitation_dialog|elicitation_url_dialog",
+        )
 
     if dry_run:
         return f"[dry-run] would update {config_path}"
@@ -143,7 +181,7 @@ def uninstall_standard_stop_hook(config_path: Path, dry_run: bool = False) -> st
         return "no hooks (skipped)"
 
     any_changed = False
-    for ev in ("Stop", "SubagentStop"):
+    for ev in ("Stop", "SubagentStop", "PermissionRequest", "PreToolUse", "Notification"):
         if isinstance(hooks.get(ev), list):
             cleaned, changed = _clean_hook_event_list(hooks[ev])
             if changed:
@@ -165,12 +203,25 @@ def uninstall_standard_stop_hook(config_path: Path, dry_run: bool = False) -> st
     return f"removed from {config_path}" + (f" (backup: {bak.name})" if bak else "")
 
 
-def install_antigravity_hook(config_path: Path, cmd: str, dry_run: bool = False) -> str:
+def install_antigravity_hook(
+    config_path: Path,
+    cmd: str,
+    dry_run: bool = False,
+    decision_cmd: str | None = None,
+) -> str:
     data = _load_json_dict(config_path)
-    data["agent-notifier"] = {
+    entry: dict = {
         "enabled": True,
         "Stop": [{"type": "command", "command": cmd, "timeout": 10}],
     }
+    if decision_cmd:
+        entry["PreToolUse"] = [
+            {
+                "matcher": "ask_question",
+                "hooks": [{"type": "command", "command": decision_cmd, "timeout": 10}],
+            }
+        ]
+    data["agent-notifier"] = entry
     if dry_run:
         return f"[dry-run] would update {config_path}"
     bak = _backup(config_path)
@@ -317,14 +368,28 @@ def main() -> None:
                 msg = uninstall_standard_stop_hook(target_path, dry_run=args.dry_run)
         else:
             cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT)
-            # Always register SubagentStop too; agent_notifier filters it using notify_subagents in config.json.
+            # Always register SubagentStop, approval, and decision hooks; agent_notifier filters via config.json.
             sub_cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT, subagent=True)
+            app_cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT, event="approval")
+            dec_cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT, event="decision")
+            not_cmd = _hook_command(client, python_exe, NOTIFIER_SCRIPT, event="notification")
             if client == "antigravity":
-                msg = install_antigravity_hook(target_path, cmd, dry_run=args.dry_run)
+                msg = install_antigravity_hook(
+                    target_path, cmd, dry_run=args.dry_run, decision_cmd=dec_cmd
+                )
             elif client == "dsh":
                 msg = install_dsh_plugin(target_path, python_exe, NOTIFIER_SCRIPT, DSH_PLUGIN_LOCAL, dry_run=args.dry_run)
             else:
-                msg = install_standard_stop_hook(target_path, client, cmd, dry_run=args.dry_run, subagent_cmd=sub_cmd)
+                msg = install_standard_stop_hook(
+                    target_path,
+                    client,
+                    cmd,
+                    dry_run=args.dry_run,
+                    subagent_cmd=sub_cmd,
+                    approval_cmd=app_cmd,
+                    decision_cmd=dec_cmd,
+                    notification_cmd=not_cmd,
+                )
         print(f"  [{client:11s}] {msg}")
 
     if not args.uninstall:
@@ -341,7 +406,7 @@ def main() -> None:
     if not args.uninstall:
         print("\nIMPORTANT — First-run Hook Trust Approval:")
         print("  Clients with hook security prompts (such as Codex and Claude) may ask")
-        print("  you to review and approve this local Stop hook on first run. Verify the")
+        print("  you to review and approve these local hooks on first run. Verify each")
         print("  command points to your local agent_notifier.py before approving.")
         print("\nCustomize layout, auto-dismiss, subagents, fullscreen, or sound anytime in config.json.")
         print("Test the popup immediately:")

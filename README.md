@@ -2,7 +2,7 @@
 
 # Agent Notifier
 
-**Persistent bottom-right Windows notifications for desktop AI agent clients — stays on screen without stealing focus, click once to jump back to the finished conversation or window.**
+**Persistent bottom-right Windows notifications for desktop AI agent clients — alerts on task completion, approvals, decisions, and errors without stealing focus; click once to jump straight back.**
 
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square)](#)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](#)
@@ -24,7 +24,7 @@
 
 ### Tabbed away while your agent was running and forgot to check back? Missed the chime on a quick break?
 
-**Keep the reminder on screen until you're ready.** **Agent Notifier** stacks persistent, non-focus-stealing cards in the bottom-right corner across desktop AI clients — one click jumps straight back to the finished conversation or window.
+**Keep the reminder on screen until you're ready.** **Agent Notifier** stacks persistent, non-focus-stealing cards in the bottom-right corner across desktop AI clients — covering task completions, approval/decision prompts (amber cards), and errors (red cards). One click jumps straight back to the conversation or window.
 
 ### Install
 
@@ -43,17 +43,17 @@ python install.py --uninstall
 ```
 
 > [!IMPORTANT]
-> **First-run hook approval:** Desktop clients with hook security prompts (such as **Codex** and **Claude (fku)**) ask you to approve the local `Stop` hook on first trigger. Verify the command points to your local `agent_notifier.py` before approving.
+> **First-run hook approval:** Desktop clients with hook security prompts (such as **Codex** and **Claude (fku)**) ask you to approve the local hooks (`Stop` / `PermissionRequest` / `PreToolUse`) on first trigger. Verify each command points to your local `agent_notifier.py` before approving.
 
 ### Supported Desktop Clients
 
-| Client | Hook / Config | Click "Focus" Behavior |
-|---|---|---|
-| **Codex** | `~/.codex/hooks.json` | Jumps to the exact thread (`codex://threads/<id>`), falls back to client window |
-| **Claude (fku)** | `~/.claude/settings.json` | Jumps to the local desktop session (`claude://code/continue`), falls back to client window |
-| **WorkBuddy** | `~/.workbuddy/settings.json` | Jumps to the exact chat (`workbuddy://chat/<id>`), falls back to client window |
-| **Gemini (Antigravity)** | `~/.gemini/config/hooks.json` | Matches and focuses the corresponding project window |
-| **DeepSeek (DSH)** | `~/.dsh/profiles/desktop/cordis.patch.yml` | Focuses the DSH desktop window (restart DSH after install) |
+| Client | Hook / Config | Supported Events | Click "Focus" Behavior |
+|---|---|---|---|
+| **Codex** | `~/.codex/hooks.json` | Done / Error, Approvals (`PermissionRequest`), Decisions (`request_user_input`) | Jumps to the exact thread (`codex://threads/<id>`), falls back to window |
+| **Claude (fku)** | `~/.claude/settings.json` | Done / Error, Approvals (`PermissionRequest`), Decisions (`AskUserQuestion`, `ExitPlanMode`, MCP elicitation) | Jumps to the local desktop session (`claude://code/continue`), falls back to window |
+| **WorkBuddy** | `~/.workbuddy/settings.json` | Done / Error, Approvals (`PermissionRequest`), Decisions (`AskUserQuestion`, elicitation) | Jumps to the exact chat (`workbuddy://chat/<id>`), falls back to window |
+| **Gemini (Antigravity)** | `~/.gemini/config/hooks.json` | Done / Error, Decisions (`ask_question`) *(Antigravity has no `PermissionRequest` hook yet)* | Matches and focuses the corresponding project window |
+| **DeepSeek (DSH)** | `~/.dsh/profiles/desktop/cordis.patch.yml` | Done / Error, Approvals (`approval/asked`), Decisions (`ask_user_question`) | Focuses the DSH desktop window (restart DSH after install) |
 
 ### Configuration (`config.json`)
 
@@ -63,9 +63,10 @@ Edit `config.json` (created automatically on install) to customize any option:
 |---|---|---|
 | `layout` | `"single"` | Card layout: `"single"` or `"dual"` (see comparison below) |
 | `auto_dismiss_seconds` | `0` | `0` keeps cards on screen until closed; set `N` seconds to auto-dismiss (pauses while hovering) |
+| `notify_attention` | `true` | `true` shows amber cards when an agent pauses for approval or a decision (auto-cleared once that turn finishes) |
 | `notify_subagents` | `false` | `false` notifies main agent turns only; `true` also notifies when delegated subagents finish |
 | `defer_when_fullscreen` | `false` | `true` holds popups silently during fullscreen games/presentations and shows them once you exit |
-| `sound` | `false` | `true` enables Windows 11 native chimes globally (`sound_done` / `sound_error`, custom `.wav` supported); or set `"sound": true` inside `clients.<name>` for specific clients only |
+| `sound` | `false` | `true` enables Windows 11 native chimes globally (`sound_done` / `sound_attention` / `sound_error`, custom `.wav` supported); or set `"sound": true` inside `clients.<name>` for specific clients only |
 | `language` | `"auto"` | `"auto"` follows Windows display language, or lock to `"en"` / `"zh"` |
 
 <div align="center">
@@ -83,7 +84,7 @@ Edit `config.json` (created automatically on install) to customize any option:
 
 ### 等待 Agent 运行期间摸鱼忘记切回？上个厕所错过了完成提示音？
 
-**让提醒一直待在右下角就行。** **Agent Notifier** 统一接管多款桌面 AI 客户端的完成提醒，常驻不消失、不抢游戏或办公焦点，点一下直接回到对应对话或窗口。
+**让提醒一直待在右下角就行。** **Agent Notifier** 统一接管多款桌面 AI 客户端的任务完成、待审批/待决策（琥珀黄卡）与异常中断（红卡）提醒，常驻不消失、不抢游戏或办公焦点，点一下直接回到对应对话或窗口。
 
 <div align="center">
   <img src="docs/demo-zh.png" alt="Agent Notifier 中文实机效果" width="400" />
@@ -110,13 +111,13 @@ python install.py --uninstall
 
 ### 支持的桌面客户端
 
-| 客户端 | 接入配置 | 点击「切回窗口」效果 |
-|---|---|---|
-| **Codex** | `~/.codex/hooks.json` | 走原生深链直达对应对话，不可用时回退切客户端窗口 |
-| **Claude (fku)** | `~/.claude/settings.json` | 走原生深链直达对应本地会话，不可用时回退切客户端窗口 |
-| **WorkBuddy** | `~/.workbuddy/settings.json` | 走原生深链直达对应对话，不可用时回退切客户端窗口 |
-| **Gemini (Antigravity)** | `~/.gemini/config/hooks.json` | 按项目名匹配并切回对应项目窗口 |
-| **DeepSeek (DSH)** | `~/.dsh/profiles/desktop/cordis.patch.yml` | 切回 DSH 客户端窗口（安装后重启 DSH 生效） |
+| 客户端 | 接入配置 | 支持的提醒类型 | 点击「切回窗口」效果 |
+|---|---|---|---|
+| **Codex** | `~/.codex/hooks.json` | 完成 / 异常、工具审批（`PermissionRequest`）、选项决策（`request_user_input`） | 走原生深链直达对应对话，不可用时回退切窗口 |
+| **Claude (fku)** | `~/.claude/settings.json` | 完成 / 异常、工具审批（`PermissionRequest`）、提问与方案决策（`AskUserQuestion` / `ExitPlanMode` / MCP 弹窗） | 走原生深链直达对应本地会话，不可用时回退切窗口 |
+| **WorkBuddy** | `~/.workbuddy/settings.json` | 完成 / 异常、工具审批（`PermissionRequest`）、选项决策（`AskUserQuestion` / 通知弹窗） | 走原生深链直达对应对话，不可用时回退切窗口 |
+| **Gemini (Antigravity)** | `~/.gemini/config/hooks.json` | 完成 / 异常、选项决策（`ask_question`）*（Antigravity 官方暂未开放 `PermissionRequest` Hook）* | 按项目名匹配并切回对应项目窗口 |
+| **DeepSeek (DSH)** | `~/.dsh/profiles/desktop/cordis.patch.yml` | 完成 / 异常、操作审批（`approval/asked`）、选项决策（`ask_user_question`） | 切回 DSH 客户端窗口（安装后重启 DSH 生效） |
 
 ### 自定义配置（`config.json`）
 
@@ -126,9 +127,10 @@ python install.py --uninstall
 |---|---|---|
 | `layout` | `"single"` | 卡片排版：`"single"` 或 `"dual"`，效果见下图 |
 | `auto_dismiss_seconds` | `0` | 弹窗保留时间：`0` 表示一直常驻直到手动关闭；填正整数表示 N 秒后自动消失（鼠标悬停时暂停倒计时） |
+| `notify_attention` | `true` | `true` 在客户端等待审批或选项决策时弹出琥珀黄提醒卡（同一会话完成后自动清理旧待办卡） |
 | `notify_subagents` | `false` | `false` 仅主 Agent 完工时弹窗；改为 `true` 后子 Agent 完成任务也会提醒 |
 | `defer_when_fullscreen` | `false` | `false` 默认弹出但不抢焦点；改为 `true` 后全屏游戏/演示期间暂缓弹出，切回桌面再补弹 |
-| `sound` | `false` | 改为 `true` 全局开启 Windows 11 原生提示音（`sound_done` 完成音 / `sound_error` 异常音，支持填自定义 `.wav`）；也可只给单个客户端在 `clients.<端名>` 下加 `"sound": true` |
+| `sound` | `false` | 改为 `true` 全局开启 Windows 11 原生提示音（`sound_done` / `sound_attention` / `sound_error`，支持填自定义 `.wav`）；也可只给单个客户端在 `clients.<端名>` 下加 `"sound": true` |
 | `language` | `"auto"` | `"auto"` 随 Windows 系统显示语言自动切换中/英文，也可手动固定为 `"zh"` 或 `"en"` |
 
 <div align="center">

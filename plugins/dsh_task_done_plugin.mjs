@@ -53,13 +53,61 @@ function sendPopup(payload) {
   }
 }
 
+function parseToolArgs(raw) {
+  if (raw && typeof raw === 'object') return raw
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {
+      // Ignore malformed arguments JSON.
+    }
+  }
+  return {}
+}
+
 export function handleSessionEvent(session, event, lastTexts, notify = sendPopup) {
   if (!session || !event) return false
   const sid = String(session.id ?? '')
+  const basePayload = {
+    cwd: typeof session.header?.cwd === 'string' ? session.header.cwd : '',
+    session_id: sid,
+    session_title: typeof session.header?.title === 'string' ? session.header.title : '',
+    is_subagent: isSubagentSession(session),
+  }
 
   if (event.type === 'assistant/message') {
     const text = extractText(event.data?.message?.content)
     if (text) lastTexts.set(sid, text)
+    return false
+  }
+
+  if (event.type === 'approval/asked') {
+    const d = event.data || {}
+    const req = d.request && typeof d.request === 'object' ? d.request : d
+    notify({
+      ...basePayload,
+      event_kind: 'approval',
+      tool_name: String(req.tool || req.toolName || req.name || req.kind || ''),
+      command: String(req.command || req.cmd || ''),
+      file_path: String(req.path || req.filePath || ''),
+      message: String(req.summary || req.message || req.reason || req.title || ''),
+    })
+    return true
+  }
+
+  if (event.type === 'tool/call') {
+    const d = event.data || {}
+    const toolName = String(d.name || d.tool || '')
+    if (toolName === 'ask_user_question') {
+      notify({
+        ...basePayload,
+        event_kind: 'decision',
+        tool_name: toolName,
+        tool_input: parseToolArgs(d.arguments ?? d.input),
+      })
+      return true
+    }
     return false
   }
 
@@ -77,13 +125,10 @@ export function handleSessionEvent(session, event, lastTexts, notify = sendPopup
     : ''
 
   notify({
-    cwd: typeof session.header?.cwd === 'string' ? session.header.cwd : '',
-    session_id: sid,
-    session_title: typeof session.header?.title === 'string' ? session.header.title : '',
+    ...basePayload,
     reason: kind,
     error: errMsg,
     last_assistant_message: lastMessage,
-    is_subagent: isSubagentSession(session),
   })
   return true
 }

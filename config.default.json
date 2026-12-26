@@ -3,10 +3,12 @@
   "layout": "single",
   "max_cards": 6,
   "auto_dismiss_seconds": 0,
+  "notify_attention": true,
   "notify_subagents": false,
   "defer_when_fullscreen": false,
   "sound": false,
   "sound_done": "Windows Notify System Generic.wav",
+  "sound_attention": "Windows Notify Messaging.wav",
   "sound_error": "Windows Notify Messaging.wav",
   "auto_extract_icons": true,
   "ui": {

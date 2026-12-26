@@ -219,7 +219,168 @@ class TestPayloadParsing(unittest.TestCase):
             an.resolve_sound_setting("workbuddy", True, cfg_wb),
             (True, "Windows Notify Messaging.wav"),
         )
+        self.assertEqual(
+            an.resolve_sound_setting("workbuddy", False, cfg_wb, is_attention=True),
+            (True, "Windows Notify Messaging.wav"),
+        )
         self.assertEqual(an.resolve_sound_setting("codex", False, cfg_wb), (False, ""))
+
+    def test_approval_and_decision_events_and_card_merging(self):
+        # 1. Claude / Codex / WorkBuddy PermissionRequest -> approval card
+        a_cmd = an.parse_hook_payload(
+            "codex",
+            {
+                "hook_event_name": "PermissionRequest",
+                "thread_id": "thread-100",
+                "tool_name": "Bash",
+                "tool_input": {"command": "git push origin main"},
+                "cwd": r"C:\dev\demo",
+            },
+            self.cfg,
+            "zh",
+        )
+        self.assertIsNotNone(a_cmd)
+        self.assertTrue(a_cmd["is_attention"])
+        self.assertEqual(a_cmd["attention_type"], "approval")
+        self.assertEqual(a_cmd["status"], "待审批")
+        self.assertIn("git push origin main", a_cmd["summary"])
+        self.assertEqual(a_cmd["deep_link"], "codex://threads/thread-100")
+
+        # 2. ExitPlanMode PermissionRequest -> decision card
+        a_plan = an.parse_hook_payload(
+            "claude",
+            {"hook_event_name": "PermissionRequest", "tool_name": "ExitPlanMode", "session_id": "s1", "cwd": r"C:\dev\demo"},
+            self.cfg,
+            "en",
+        )
+        self.assertIsNotNone(a_plan)
+        self.assertEqual(a_plan["attention_type"], "decision")
+        self.assertEqual(a_plan["status"], "Decision")
+        self.assertIn("Plan ready", a_plan["summary"])
+
+        # 3. Antigravity PreToolUse ask_question -> decision card; unrelated PreToolUse ignored
+        ag_q = an.parse_hook_payload(
+            "antigravity",
+            {
+                "hookEventName": "PreToolUse",
+                "conversationId": "conv-9",
+                "toolCall": {
+                    "name": "ask_question",
+                    "args": {"questions": [{"question": "Which export format do you prefer?"}]},
+                },
+                "cwd": r"C:\dev\demo",
+            },
+            self.cfg,
+            "en",
+        )
+        self.assertIsNotNone(ag_q)
+        self.assertEqual(ag_q["attention_type"], "decision")
+        self.assertIn("Which export format", ag_q["summary"])
+        self.assertIsNone(
+            an.parse_hook_payload(
+                "antigravity",
+                {"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}},
+                self.cfg,
+                "en",
+            )
+        )
+
+        # 4. Codex PreToolUse request_user_input & DSH ask_user_question
+        cx_q = an.parse_hook_payload(
+            "codex",
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "request_user_input",
+                "tool_input": {"questions": [{"question": "选择方案 A 还是方案 B？"}]},
+                "thread_id": "thread-200",
+                "cwd": r"C:\dev\demo",
+            },
+            self.cfg,
+            "zh",
+        )
+        self.assertIsNotNone(cx_q)
+        self.assertEqual(cx_q["status"], "待决策")
+        self.assertIn("选择方案 A", cx_q["summary"])
+
+        dsh_app = an.parse_hook_payload(
+            "dsh",
+            {"event_kind": "approval", "session_id": "d1", "command": "rm -rf dist", "cwd": r"C:\dev\demo"},
+            self.cfg,
+            "zh",
+        )
+        self.assertIsNotNone(dsh_app)
+        self.assertEqual(dsh_app["status"], "待审批")
+        self.assertIn("rm -rf dist", dsh_app["summary"])
+
+        # 5. Notification hook: permission_prompt & elicitation_dialog alert; idle_prompt ignored (never falls through to Done)
+        n_perm = an.parse_hook_payload(
+            "claude",
+            {
+                "hook_event_name": "Notification",
+                "notification_type": "permission_prompt",
+                "message": "Claude needs permission to run Bash",
+                "session_id": "s-dup",
+            },
+            self.cfg,
+            "en",
+        )
+        self.assertIsNotNone(n_perm)
+        self.assertEqual(n_perm["attention_type"], "approval")
+        n_elicit = an.parse_hook_payload(
+            "workbuddy",
+            {"hook_event_name": "Notification", "notification_type": "elicitation_dialog", "message": "Provide API scope"},
+            self.cfg,
+            "en",
+        )
+        self.assertIsNotNone(n_elicit)
+        self.assertEqual(n_elicit["attention_type"], "decision")
+        self.assertIsNone(
+            an.parse_hook_payload(
+                "claude",
+                {"hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "Idle"},
+                self.cfg,
+                "en",
+            )
+        )
+
+        # 6. notify_attention=False disables attention cards without disabling Stop cards
+        cfg_no_att = json.loads(json.dumps(self.cfg))
+        cfg_no_att["notify_attention"] = False
+        self.assertIsNone(
+            an.parse_hook_payload(
+                "codex",
+                {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "ls"}},
+                cfg_no_att,
+                "en",
+            )
+        )
+
+        # 7. _merge_cards deduplicates repeated attention cards and clears stale attention when session finishes
+        first_att = an.parse_hook_payload(
+            "codex",
+            {"hook_event_name": "PermissionRequest", "thread_id": "t-merge", "tool_name": "Bash", "tool_input": {"command": "npm test"}},
+            self.cfg,
+            "en",
+        )
+        second_att = an.parse_hook_payload(
+            "codex",
+            {"hook_event_name": "Notification", "notification_type": "permission_prompt", "thread_id": "t-merge", "message": "Still waiting"},
+            self.cfg,
+            "en",
+        )
+        done_same = an.parse_hook_payload(
+            "codex",
+            {"hook_event_name": "Stop", "thread_id": "t-merge", "last_assistant_message": "All done"},
+            self.cfg,
+            "en",
+        )
+        merged = an._merge_cards([], [first_att], 6)
+        merged = an._merge_cards(merged, [second_att], 6)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["summary"], "Still waiting")
+        merged = an._merge_cards(merged, [done_same], 6)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["kind"], "done")
 
 
 class TestInstallerRoundTrip(unittest.TestCase):
@@ -232,25 +393,52 @@ class TestInstallerRoundTrip(unittest.TestCase):
             )
             cmd = "C:/Python/python.exe -X utf8 C:/tools/agent_notifier.py --hook claude"
             sub_cmd = cmd + " --subagent"
-            install.install_standard_stop_hook(p, "claude", cmd, subagent_cmd=sub_cmd)
-            install.install_standard_stop_hook(p, "claude", cmd, subagent_cmd=sub_cmd)  # idempotent
+            app_cmd = cmd + " --event approval"
+            dec_cmd = cmd + " --event decision"
+            not_cmd = cmd + " --event notification"
+            install.install_standard_stop_hook(
+                p, "claude", cmd, subagent_cmd=sub_cmd, approval_cmd=app_cmd, decision_cmd=dec_cmd, notification_cmd=not_cmd
+            )
+            install.install_standard_stop_hook(
+                p, "claude", cmd, subagent_cmd=sub_cmd, approval_cmd=app_cmd, decision_cmd=dec_cmd, notification_cmd=not_cmd
+            )  # idempotent
             data = json.loads(p.read_text(encoding="utf-8"))
             self.assertEqual(data["theme"], "auto")
             self.assertEqual(len(data["hooks"]["Stop"]), 2)
             self.assertEqual(len(data["hooks"]["SubagentStop"]), 1)
+            self.assertEqual(len(data["hooks"]["PermissionRequest"]), 1)
+            self.assertEqual(data["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion")
+            self.assertIn("permission_prompt", data["hooks"]["Notification"][0]["matcher"])
+
+            # Codex must NOT receive a Notification hook key (strict schema parser)
+            cx = Path(td) / "codex_hooks.json"
+            install.install_standard_stop_hook(
+                cx, "codex", cmd, subagent_cmd=sub_cmd, approval_cmd=app_cmd, decision_cmd=dec_cmd, notification_cmd=not_cmd
+            )
+            cx_data = json.loads(cx.read_text(encoding="utf-8"))
+            self.assertIn("PermissionRequest", cx_data["hooks"])
+            self.assertEqual(cx_data["hooks"]["PreToolUse"][0]["matcher"], "request_user_input")
+            self.assertNotIn("Notification", cx_data["hooks"])
 
             install.uninstall_standard_stop_hook(p)
             data2 = json.loads(p.read_text(encoding="utf-8"))
             self.assertEqual(len(data2["hooks"]["Stop"]), 1)
-            self.assertNotIn("SubagentStop", data2["hooks"])
+            for ev in ("SubagentStop", "PermissionRequest", "PreToolUse", "Notification"):
+                self.assertNotIn(ev, data2["hooks"])
             self.assertEqual(data2["hooks"]["Stop"][0]["hooks"][0]["command"], "echo keep")
 
     def test_antigravity_and_dsh_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             ag = Path(td) / "hooks.json"
             ag.write_text(json.dumps({"other-hook": {"enabled": True}}), encoding="utf-8")
-            install.install_antigravity_hook(ag, "python agent_notifier.py --hook antigravity")
-            self.assertIn("agent-notifier", json.loads(ag.read_text(encoding="utf-8")))
+            install.install_antigravity_hook(
+                ag,
+                "python agent_notifier.py --hook antigravity",
+                decision_cmd="python agent_notifier.py --hook antigravity --event decision",
+            )
+            ag_data = json.loads(ag.read_text(encoding="utf-8"))
+            self.assertIn("agent-notifier", ag_data)
+            self.assertEqual(ag_data["agent-notifier"]["PreToolUse"][0]["matcher"], "ask_question")
             install.uninstall_antigravity_hook(ag)
             restored = json.loads(ag.read_text(encoding="utf-8"))
             self.assertNotIn("agent-notifier", restored)
