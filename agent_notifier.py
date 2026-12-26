@@ -1191,6 +1191,36 @@ def drain_queue() -> list[dict]:
     return items
 
 
+def _compute_bottom_right_rect(
+    work_rect: tuple[int, int, int, int],
+    w: int,
+    h: int,
+    margin: int,
+) -> tuple[int, int, int, int]:
+    wl, wt_y, wr, wb = work_rect
+    x = max(wl + margin, wr - w - margin)
+    y = max(wt_y + margin, wb - h - margin)
+    return (x, y, x + w, y + h)
+
+
+def _needs_reanchor(
+    last_work: tuple[int, int, int, int] | None,
+    current_work: tuple[int, int, int, int],
+    actual_rect: tuple[int, int, int, int] | None,
+    expected_rect: tuple[int, int, int, int],
+    last_failed_pos: tuple[int, int] | None = None,
+    tol: int = 6,
+) -> bool:
+    if last_work != current_work:
+        return True
+    if actual_rect is None:
+        return False
+    pos = (actual_rect[0], actual_rect[1])
+    if last_failed_pos is not None and pos == last_failed_pos:
+        return False
+    return abs(actual_rect[0] - expected_rect[0]) > tol or abs(actual_rect[1] - expected_rect[1]) > tol
+
+
 def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -1235,6 +1265,8 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
     user32.SetWindowLongW.restype = wt.LONG
     user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
     user32.SetWindowPos.restype = wt.BOOL
+    user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    user32.GetWindowRect.restype = wt.BOOL
     dpi = user32.GetDpiForSystem() or 96
     scale = dpi / 96.0
     px = lambda n: max(1, int(round(n * scale)))
@@ -1367,6 +1399,8 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
     icon_cache: dict[str, object] = {}
     card_img_refs: list[object] = []
     win_rect = [0, 0, 0, 0]
+    last_work_area: tuple[int, int, int, int] | None = None
+    last_failed_pos: tuple[int, int] | None = None
     shown_once = False
     currently_hidden = False
 
@@ -1416,6 +1450,17 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
             except Exception:
                 pass
 
+    def get_primary_work_area() -> tuple[int, int, int, int]:
+        work = wt.RECT()
+        user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)
+        return (work.left, work.top, work.right, work.bottom)
+
+    def get_actual_rect() -> tuple[int, int, int, int] | None:
+        r = wt.RECT()
+        if user32.GetWindowRect(get_top_hwnd(), ctypes.byref(r)):
+            return (r.left, r.top, r.right, r.bottom)
+        return None
+
     def is_pointer_over_window() -> bool:
         pt = wt.POINT()
         if not user32.GetCursorPos(ctypes.byref(pt)):
@@ -1424,7 +1469,7 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
         return x0 <= pt.x <= x1 and y0 <= pt.y <= y1
 
     def position_bottom_right() -> None:
-        nonlocal shown_once, currently_hidden, suppress_activate, cbt_hook
+        nonlocal shown_once, currently_hidden, suppress_activate, cbt_hook, last_work_area, last_failed_pos
         win.update_idletasks()
         if defer_fullscreen and is_fullscreen_busy():
             if shown_once:
@@ -1436,12 +1481,11 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
         base_w = int(ui_cfg.get("card_width", 368)) + 16
         w = px(base_w)
         h = win.winfo_reqheight()
-        work = wt.RECT()
-        user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)
+        work_tuple = get_primary_work_area()
         margin = px(16)
-        x = work.right - w - margin
-        y = max(work.top + margin, work.bottom - h - margin)
-        win_rect[:] = [x, y, x + w, y + h]
+        x, y, x2, y2 = _compute_bottom_right_rect(work_tuple, w, h, margin)
+        last_work_area = work_tuple
+        win_rect[:] = [x, y, x2, y2]
         currently_hidden = False
         win.geometry(f"{w}x{h}+{x}+{y}")
         win.update_idletasks()
@@ -1460,11 +1504,17 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
             finally:
                 root.after(80, _remove_cbt_guard)
             shown_once = True
+            last_failed_pos = None
             return
         apply_window_style()
         hwnd = get_top_hwnd()
         # Typed 64-bit HWND_TOPMOST (-1), SWP_NOACTIVATE (0x0010) | SWP_SHOWWINDOW (0x0040)
         user32.SetWindowPos(hwnd, wt.HWND(-1), x, y, w, h, 0x0010 | 0x0040)
+        after = get_actual_rect()
+        if after is not None and (abs(after[0] - x) > 6 or abs(after[1] - y) > 6):
+            last_failed_pos = (after[0], after[1])
+        else:
+            last_failed_pos = None
 
     def dismiss_card(card_id: str) -> None:
         nonlocal cards
@@ -1804,7 +1854,7 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
     pending_sound_items: list[dict] = []
 
     def poll_loop() -> None:
-        nonlocal cards, last_tick, pending_sound_items
+        nonlocal cards, last_tick, pending_sound_items, last_failed_pos
         now_t = time.monotonic()
         dt = max(0.0, now_t - last_tick)
         last_tick = now_t
@@ -1842,6 +1892,20 @@ def run_ui(lang_override: str = "auto", layout_override: str = "") -> None:
 
         if changed:
             render_cards()
+        elif shown_once and not currently_hidden:
+            # Auto-reanchor if a display connects/disconnects, taskbar shifts, or Windows relocates the popup.
+            cur_work = get_primary_work_area()
+            if cur_work != last_work_area:
+                last_failed_pos = None
+            actual = get_actual_rect()
+            if _needs_reanchor(
+                last_work_area,
+                cur_work,
+                actual,
+                (win_rect[0], win_rect[1], win_rect[2], win_rect[3]),
+                last_failed_pos=last_failed_pos,
+            ):
+                position_bottom_right()
         root.after(300, poll_loop)
 
     render_cards()

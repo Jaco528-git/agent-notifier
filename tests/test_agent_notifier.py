@@ -382,6 +382,25 @@ class TestPayloadParsing(unittest.TestCase):
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0]["kind"], "done")
 
+    def test_multimonitor_reanchor_logic(self):
+        # 4K primary (3840x2064 work) -> vertical 2K only (1600x2464) -> back to 4K primary
+        w4k = (0, 0, 3840, 2064)
+        w2k = (0, 0, 1600, 2464)
+        r4k = an._compute_bottom_right_rect(w4k, 768, 300, 32)
+        self.assertEqual(r4k, (3040, 1732, 3808, 2032))
+        r2k = an._compute_bottom_right_rect(w2k, 768, 300, 32)
+        self.assertEqual(r2k, (800, 2132, 1568, 2432))
+
+        # No movement, same work area -> no reanchor needed
+        self.assertFalse(an._needs_reanchor(w4k, w4k, r4k, r4k))
+        # Display work area changed (4K disconnected -> 2K only) -> must reanchor
+        self.assertTrue(an._needs_reanchor(w4k, w2k, r4k, r4k))
+        # Display returned to 4K, Windows left popup stranded at old 2K coordinates -> must reanchor
+        self.assertTrue(an._needs_reanchor(w4k, w4k, (800, 2132, 1568, 2432), r4k))
+        # If OS clamped window to a different spot on previous attempt, don't loop until moved or work changes
+        self.assertFalse(an._needs_reanchor(w4k, w4k, (2900, 1700, 3668, 2000), r4k, last_failed_pos=(2900, 1700)))
+        self.assertTrue(an._needs_reanchor(w4k, w2k, (2900, 1700, 3668, 2000), r4k, last_failed_pos=(2900, 1700)))
+
 
 class TestInstallerRoundTrip(unittest.TestCase):
     def test_standard_hook_idempotent_install_and_uninstall(self):
