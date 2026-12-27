@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 import tempfile
@@ -492,6 +493,26 @@ class TestRepositoryHygiene(unittest.TestCase):
         for rel in ("agent_notifier.py", "extract_icons.py", "install.py", "config.default.json", "plugins/dsh_task_done_plugin.mjs"):
             txt = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIsNone(user_path_re.search(txt), f"Hardcoded user path found in {rel}")
+
+
+class TestChildEnvSanitizing(unittest.TestCase):
+    def test_strips_electron_run_as_node_for_spawned_children(self):
+        old = {k: os.environ.get(k) for k in an.CHILD_ENV_STRIP}
+        try:
+            os.environ["ELECTRON_RUN_AS_NODE"] = "1"
+            os.environ["NODE_OPTIONS"] = "--require=shim"
+            os.environ["KEEP_ME"] = "1"
+            an.sanitize_child_env()
+            self.assertNotIn("ELECTRON_RUN_AS_NODE", os.environ)
+            self.assertNotIn("NODE_OPTIONS", os.environ)
+            self.assertEqual(os.environ.get("KEEP_ME"), "1")
+        finally:
+            for k in an.CHILD_ENV_STRIP:
+                if old[k] is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old[k]
+            os.environ.pop("KEEP_ME", None)
 
 
 if __name__ == "__main__":

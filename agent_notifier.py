@@ -1042,6 +1042,20 @@ def enqueue_item(item: dict) -> None:
     tmp.replace(dst)
 
 
+CHILD_ENV_STRIP = ("ELECTRON_RUN_AS_NODE", "NODE_OPTIONS")
+
+
+def sanitize_child_env() -> None:
+    """Strip launcher-only env vars inherited from WorkBuddy's hook runner.
+
+    WorkBuddy runs hook commands with ELECTRON_RUN_AS_NODE=1. If the popup UI or the
+    workbuddy:// deep link launched from it inherits that flag, the Electron app starts
+    in Node mode and exits silently, so clicking "focus" appears to do nothing.
+    """
+    for key in CHILD_ENV_STRIP:
+        os.environ.pop(key, None)
+
+
 def spawn_ui(lang: str = "auto", layout: str = "") -> None:
     exe = Path(sys.executable)
     pythonw = exe.with_name("pythonw.exe")
@@ -1994,10 +2008,14 @@ def run_self_test() -> None:
     assert e and e["is_error"] and e["status"] == "Error"
     stops = cfg["clients"]["antigravity"]["accent_gradient"]
     assert sample_gradient(stops, 0.0) == "#EA4335" and sample_gradient(stops, 1.0) == "#4285F4"
+    os.environ["ELECTRON_RUN_AS_NODE"] = "1"
+    sanitize_child_env()
+    assert "ELECTRON_RUN_AS_NODE" not in os.environ
     print("SELF-TEST OK")
 
 
 def main() -> None:
+    sanitize_child_env()
     args = sys.argv[1:]
     lang = "auto"
     layout = ""
